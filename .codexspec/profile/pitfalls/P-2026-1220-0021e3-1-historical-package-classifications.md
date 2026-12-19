@@ -1,0 +1,11 @@
+### P-2026-1220-0021e3-1: Keep historical package classifications when deleting adapters
+- claim: Removing a package from the production import graph can still require keeping its classification in architecture tests.
+- type: pitfall
+- scope/when: Deleting or renaming a package referenced by `internal/architecturetest/baseline_allowlist.json`, or changing a predicate used by `violationReason`.
+- root-cause: `TestProductionImportsMatchArchitectureAllowlist` calls `readAllowlist` for both the live ledger and the immutable migration baseline. The reader classifies every historical edge with the current rules before comparing the two sets. Dropping a classifier can make an old violation appear permitted even when neither package imports the other today.
+- workaround: Check the failing edge in both files. If only the baseline needs the old classification, preserve that case in the relevant predicate with a comment. Update the expected live importers separately. Run `go test ./internal/architecturetest` and check that the baseline is unchanged.
+- lesson: Trace every reader of a shared dependency rule before removing a case. A current package inventory and a historical migration check can need different sets of names.
+- evidence.facts: “其余全部保留现状，第一批集中移除飞书、AgentOps 和 log_search”. Removing the retired names from `isPresentationPackage` produced `allowlist contains a permitted edge: internal/agentops -> internal/automemory` with an empty live ledger. Restoring their classification let the architecture suite pass.
+- evidence.state: Reproduced in feature 2026-1220-0021e3 against `e6f13eb`. Applies while both files use the shared classifier in `internal/architecturetest/imports_test.go`.
+- provenance: automatic distill of 2026-1220-0021e3, 2026-12-20, derivation: inferred, confidence: high
+- status: candidate
