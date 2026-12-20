@@ -25,7 +25,6 @@ import (
 //   - Tool/function calling with proper parameter schemas
 //   - Multi-turn conversations with full conversation history
 type OpenAIProvider struct {
-	taskLogin
 	apiKey     string
 	imageInput string
 	// client is the OpenAI SDK client for making API requests.

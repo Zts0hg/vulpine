@@ -161,8 +161,6 @@ func TestDelegationPolicyAllowsOnlyProfilesWithSatisfiedPermissionSemantics(t *t
 		{profile: CLIExec, want: true},
 		{profile: AutodevPipeline, want: true},
 		{profile: TUIInteractive, want: false},
-		{profile: FeishuRemote, want: false},
-		{profile: AgentOpsTask, want: false},
 	} {
 		runner := New(Config{ParentProfile: test.profile})
 		if got := runner.DelegationAllowed(); got != test.want {
@@ -222,8 +220,6 @@ func TestRunnerInheritsParentMemoryPolicy(t *testing.T) {
 		{ParentProfile(vulpineruntime.Embedded), false},
 		{CLIExec, true},
 		{TUIInteractive, true},
-		{FeishuRemote, true},
-		{AgentOpsTask, true},
 		{AutodevPipeline, true},
 	} {
 		t.Run(string(test.profile), func(t *testing.T) {

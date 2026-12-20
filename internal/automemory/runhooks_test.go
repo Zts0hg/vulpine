@@ -114,7 +114,7 @@ func TestPerRunHooksRecordCallbackRecordsSuccessOnly(t *testing.T) {
 	}
 }
 
-func TestPerRunHooksFireFiltersMessagesToRunAndCallsProvider(t *testing.T) {
+func TestPerRunHooksFireTrackedContextFiltersMessagesToRunAndCallsProvider(t *testing.T) {
 	workDir := t.TempDir()
 	home := t.TempDir()
 	sessionStore := session.NewFileStoreWithHome(workDir, home)
@@ -137,15 +137,12 @@ func TestPerRunHooksFireFiltersMessagesToRunAndCallsProvider(t *testing.T) {
 	}
 
 	store := NewStore(home, workDir)
-	var mu sync.Mutex
 	var rendered string
 	prov := &recordingProvider{
 		onGenerate: func(msgs []schema.Message) {
 			for _, m := range msgs {
 				if m.Role == schema.RoleUser && contains(m.Content, "Conversation to review") {
-					mu.Lock()
 					rendered = m.Content
-					mu.Unlock()
 					return
 				}
 			}
@@ -156,21 +153,9 @@ func TestPerRunHooksFireFiltersMessagesToRunAndCallsProvider(t *testing.T) {
 
 	// Filter by run ID: only run-2's messages reach extraction, even though
 	// run-1's messages are also in the log.
-	hooks.Fire(sess, "run-2", nil)
-
-	deadline := time.Now().Add(2 * time.Second)
-	for time.Now().Before(deadline) {
-		mu.Lock()
-		done := rendered != ""
-		mu.Unlock()
-		if done {
-			break
-		}
-		time.Sleep(5 * time.Millisecond)
-	}
-
-	mu.Lock()
-	defer mu.Unlock()
+	var wg sync.WaitGroup
+	hooks.FireTrackedContext(context.Background(), &wg, sess, "run-2", nil)
+	wg.Wait()
 	if rendered == "" {
 		t.Fatalf("extraction was not invoked")
 	}
@@ -226,26 +211,6 @@ func TestRunExtractionSkipsGeneratedExchanges(t *testing.T) {
 				t.Fatal("a later direct message must still trigger extraction")
 			}
 		})
-	}
-}
-
-func TestPerRunHooksFireFuncOverride(t *testing.T) {
-	workDir := t.TempDir()
-	store := NewStore(t.TempDir(), workDir)
-	hooks := NewPerRunHooks(nil, store, workDir)
-
-	var gotRunID string
-	var gotTracker *Tracker
-	hooks.FireFunc = func(s *session.StoredSession, runID string, tr *Tracker) {
-		gotRunID = runID
-		gotTracker = tr
-	}
-	hooks.Fire(nil, "run-7", hooks.NewTracker())
-	if gotRunID != "run-7" {
-		t.Fatalf("FireFunc runID = %q, want run-7", gotRunID)
-	}
-	if gotTracker == nil {
-		t.Fatalf("FireFunc must receive the tracker")
 	}
 }
 

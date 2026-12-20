@@ -327,7 +327,7 @@ func recordChildFailure(result *ChildRunResult, resultErr *error, kind string, e
 }
 
 func requiresChildPermission(policy string) bool {
-	return policy == "interactive" || policy == "ask_remote_approval" || policy == "host_approval"
+	return policy == "interactive" || policy == "host_approval"
 }
 
 func cloneChildPermissionRequest(request *ChildPermissionRequest) *ChildPermissionRequest {

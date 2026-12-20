@@ -1,7 +1,7 @@
 # MCP client support
 
 Vulpine connects to MCP servers and exposes their tools through its normal runtime.
-CLI Exec, TUI, Feishu, AgentOps, Autodev, Benchmark, and authorized writable child
+CLI Exec, TUI, Autodev, Benchmark, and authorized writable child
 agents use the same integration. MCP Resources browsing, Prompts, and exposing
 Vulpine as an MCP server are outside this release. Tools can still return embedded
 resources and resource links; a per-server helper reads known links when the
@@ -135,20 +135,16 @@ connections, so an authorized writable child can continue the parent's browser
 page. Child completion does not close the parent connection. Independent roots,
 benchmark repeats, reconnects, and reopened sessions create separate connections;
 external shared browser profiles can still share state outside Vulpine. Use
-Playwright `--isolated` when independent browser state is needed. Feishu retains
-one live session per chat/user across messages, including failed or cancelled
-tasks. Its browser state and MCP configuration persist until explicit reconnect,
-new session or service shutdown; approvals and run artifacts remain task-specific.
-Other task-owned remote runtimes end at task completion. Service restart and
-reopening persisted conversation history cannot restore an old browser process.
+Playwright `--isolated` when independent browser state is needed.
+Reopening persisted conversation history cannot restore an old browser process.
 
 Host-generated tool names include a bounded server/tool prefix and a stable
 hash. External names enter capability ceilings before the normal profile,
 parent, persona, and explicit-tool restrictions. Explicit empty restrictions
 remain deny-all. Unknown-effect MCP tools are unavailable to read-only children.
-Server read-only annotations do not authorize calls. TUI and remote entries use
-their existing approvals; full-access and existing no-coordinator entries retain
-their existing policies. Formal Plan continues to expose only its constrained
+Server read-only annotations do not authorize calls. The TUI uses its existing
+approval flow. Full-access runs and runs without a coordinator retain their
+existing policies. Formal Plan continues to expose only its constrained
 tool surface.
 
 Calls to one server are serial; queue wait counts toward its timeout. Default

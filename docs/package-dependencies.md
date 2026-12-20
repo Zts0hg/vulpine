@@ -6,7 +6,7 @@ Only `cmd/tui-preview` imports `internal/tuipreview`. The command delegates star
 
 ## Interactive provider setup
 
-`cmd/vulpine` selects interactive discovery at the terminal boundary and supplies cancellable connection callbacks to `internal/tui`. The terminal owns masked input. The composition root binds the selected route to `internal/app` between runs. `internal/llmresolve` reads only the selected private reference through `internal/settings`. The settings package stores endpoint-bound keys separately from profiles. `internal/privatefile` guards both credential directories, aliases and recognizable full-file dumps. For subsequent tasks, `internal/llmresolve` also checks local account status through `internal/chatgpt`. The Feishu and AgentOps composition roots bind the original login check to the provider at startup. The task factories invoke it before preparing each task. The model adapters perform no credential discovery.
+`cmd/vulpine` selects interactive discovery at the terminal boundary and supplies cancellable connection callbacks to `internal/tui`. The terminal owns masked input. The composition root binds the selected route to `internal/app` between runs. `internal/llmresolve` reads only the selected private reference through `internal/settings`. The settings package stores endpoint-bound keys separately from profiles. `internal/privatefile` guards both credential directories, aliases and recognizable full-file dumps. For subsequent tasks, `internal/llmresolve` also checks local account status through `internal/chatgpt`. The model adapters perform no credential discovery.
 
 ## ChatGPT plan access
 
@@ -33,13 +33,9 @@ flowchart TD
     PREVIEW --> TUI
     PREVIEW --> PROCESSTREE
     VULPINE --> CLI[internal/cli]
-    FEICMD[cmd/feishu] --> FEI[internal/feishu]
-    AOPCMD[cmd/agentops] --> AOP[internal/agentops]
 
     TUI --> APP[internal/app]
     CLI --> APP
-    FEI --> APP
-    AOP --> APP
     APP --> RUNTIME[internal/runtime]
 
     BEN[internal/benchmark] --> RUNTIME
@@ -53,8 +49,6 @@ flowchart TD
 
     SUB[internal/subagent] --> RUNNER[subagent.Runner]
     VULPINE --> CHILDRUNTIME[internal/childruntime]
-    FEICMD --> CHILDRUNTIME
-    AOPCMD --> CHILDRUNTIME
     CHILDRUNTIME -. implements .-> RUNNER
     CHILDRUNTIME --> CHILD[runtime.ChildRunner]
 
@@ -100,15 +94,6 @@ flowchart TD
     VULPINE -. composition .-> RUNTIME
     VULPINE -. composition .-> REGISTRYEXEC
     VULPINE -. composition .-> RUNTIMEJOURNAL
-    FEICMD -. composition .-> APP
-    FEICMD -. composition .-> RUNTIME
-    FEICMD -. composition .-> REGISTRYEXEC
-    FEICMD -. composition .-> RUNTIMEJOURNAL
-    AOP --> LOGSEARCH[internal/agentops/logsearch]
-    AOPCMD -. composition .-> APP
-    AOPCMD -. composition .-> RUNTIME
-    AOPCMD -. composition .-> REGISTRYEXEC
-    AOPCMD -. composition .-> RUNTIMEJOURNAL
 ```
 
 The diagram is a directed acyclic graph, not a rule that every execution path must pass through every package. Benchmark, child invocation, and Autodev are runtime control clients rather than user-presentation clients.
@@ -141,9 +126,6 @@ The diagram is a directed acyclic graph, not a rule that every execution path mu
 | `internal/tui` | Vulpine-specific Bubble Tea input, queue, overlay, and terminal presentation behavior. |
 | `internal/tuipreview` | Developer terminal controls, source monitoring, compiler cancellation and private worker replacement. |
 | `internal/cli` | Non-interactive prompt/result, stdout/stderr, artifact-label, and exit presentation behavior. |
-| `internal/feishu` | Feishu transport, scheduling, message delivery, and remote approval adaptation. |
-| `internal/agentops` | AgentOps transport/control adaptation and incident task policy over application capabilities. |
-| `internal/agentops/logsearch` | AgentOps-owned `log_search` schema, permission assessment, bounded scanning, and rooted file access. Uses `internal/privatefile` to reject credential aliases and complete account-file output. The ordinary line scanner stops at the match limit without additional inspection. |
 | `internal/prompt` | Deterministic side-effect-free prompt-fragment representation, ordering, and rendering. |
 | `internal/session` | Stored session/run records, durable identifiers, message/transcript artifacts, compact records, and `FileStore` mechanics. It does not own live runtime lifecycle. |
 | `internal/benchmark` | Benchmark case, fixture, validation, aggregation, provenance, and report control over the shared runtime. |
@@ -233,15 +215,18 @@ The architecture keeps one Go module and direct in-process interfaces within the
 |---|---|---|
 | `TUIInteractive` | `cmd/vulpine -> tui.Run -> app.InteractiveRuntimeApplication -> runtime.AgentSession -> engine.AgentEngine` | TUI imports application/presentation helpers only; `cmd/vulpine` is the concrete composition root. |
 | `CLIExec` | `cmd/vulpine -> cli.Run -> app.RuntimeApplication -> runtime.AgentSession -> engine.AgentEngine` | CLI imports only `internal/app`; no legacy CLI runner or direct engine entry exists. |
-| `FeishuRemote` | `cmd/feishu -> feishu.Runner -> app.RuntimeApplication -> runtime.AgentSession -> engine.AgentEngine` | Feishu owns transport/scheduling; `cmd/feishu` owns runtime construction. |
-| `AgentOpsTask` | `cmd/agentops -> agentops.Runner -> app.RuntimeApplication -> runtime.AgentSession -> engine.AgentEngine` | AgentOps owns incident policy and `log_search`; `cmd/agentops` owns runtime construction. |
 | `BenchmarkEval` | `cmd/bench -> benchmark.Runner -> runtime.AgentSession -> engine.AgentEngine` | Benchmark is a direct runtime control client and does not assemble engine internals. |
 | `ChildRun` | `subagent.Runner port -> childruntime.Runner -> runtime.ChildRunner -> runtime.AgentSession -> engine.AgentEngine` | `internal/childruntime` is the sole concrete one-level child composition. |
 | `AutodevPipeline` | `cmd/vulpine or TUI launcher -> autodev.RuntimeCoreRunner -> runtime.AgentSession -> engine.AgentEngine` | Autodev is a direct runtime control client; its backlog/worktree/SDD/publication control remains outside runtime. |
+| `Embedded` | `vulpine -> agenthost -> runtime.AgentSession -> engine.AgentEngine` | The Go host supplies session ownership and approval callbacks. |
 
-`RuntimeHarness` is the only production caller of `engine.NewAgentEngine`. Architecture tests independently reject old app, engine, context, session, benchmark, child, CLI, remote, Autodev, and TUI paths. The production import graph has no target-rule violation, and `internal/architecturetest/allowlist.json` contains an empty `violations` array.
+Runs on the same session are serialized. Distinct sessions have independent admission. The six profiles above comprise the current catalog.
+
+`RuntimeHarness` is the only production caller of `engine.NewAgentEngine`. Architecture tests independently reject old app, engine, context, session, benchmark, child, CLI, Autodev, and TUI paths. The production import graph has no target-rule violation, and `internal/architecturetest/allowlist.json` contains an empty `violations` array.
 
 ## Migration History
+
+The following milestones describe the original migration. The two remote services from M19 and M20 have since been removed along with their profiles, approval callbacks and shared capacity limits. The immutable baseline keeps their original import classifications. See [Production Profile Paths](#production-profile-paths) for current callers.
 
 The following milestone notes preserve why each dependency moved. Present-tense statements within a note describe the repository at that milestone; the final implemented state above is authoritative for current code.
 
@@ -349,7 +334,7 @@ Codex validates this boundary by translating TUI actions into typed `AppCommand`
 | `internal/turnpolicy` | `internal/engine`, `internal/schema`, `internal/recovery`, and `internal/reminder` only. |
 | `internal/runtime` | `internal/engine`, persisted values/storage contracts implemented by `internal/session`, pure `internal/prompt`, and the `internal/privatefile` path and content guard for prompt inputs. Concrete mechanisms arrive through runtime-owned ports. |
 | `internal/app` | `internal/runtime` through application use cases and mapping code. Application DTOs and ports are app-owned. |
-| TUI, CLI, Feishu, AgentOps adapters | `internal/app` plus adapter-local presentation/transport helpers and independently owned control-plane values. They do not operate concrete runtime subsystems. |
+| TUI and CLI adapters | `internal/app` plus adapter-local presentation/transport helpers and independently owned control-plane values. They do not operate concrete runtime subsystems. |
 | `internal/benchmark`, `internal/autodev` | `internal/runtime` as privileged control clients plus their own evaluation or deterministic control-plane mechanisms. |
 | `internal/benchmark`, `internal/autodev`, `internal/tools`, `internal/shellcmd` | `internal/processtree` for the shared platform containment mechanism; each caller retains its own timeout, output, and outcome policy. |
 | `internal/subagent` | Its own `Runner` port and protocol/value packages required for model-facing request adaptation. It does not import runtime. |
@@ -363,7 +348,7 @@ An interface belongs to the package that consumes it. Concrete provider, tool, c
 
 - `internal/engine` must not import runtime, app, adapters, persistence, providers, tools, compaction, checkpoints, memory, telemetry, recovery, reminders, or tool-result storage.
 - `internal/turnpolicy` must not import runtime, session persistence, app/adapters, providers, tools, compaction, memory, telemetry, or any package other than engine/schema contracts and the focused recovery/reminder mechanisms.
-- `internal/runtime` must not import app, TUI, CLI, Feishu, AgentOps, or the model-facing subagent adapter.
+- `internal/runtime` must not import app, TUI, CLI, or the model-facing subagent adapter.
 - `internal/session` must not import runtime or own live runtime lifecycle and recoverable-state commit policy.
 - `internal/app` must not import presentation adapters or concrete engine, persistence, provider, tool, compaction, checkpoint, memory, or telemetry implementations.
 - Presentation and transport adapters must not import or construct engine, runtime, session store, compaction, checkpoint, provider, tool registry, memory, telemetry, or concrete permission-policy implementations.
@@ -414,7 +399,7 @@ Progress is one-way observation. Permission approval, user questions, and plan r
 flowchart LR
     ENGINE[engine.Observer fact] --> RUNTIME[runtime.RunObserver fact]
     RUNTIME --> APP[application notification DTO]
-    APP --> ADAPTER[TUI, CLI, Feishu, or AgentOps mapping]
+    APP --> ADAPTER[TUI or CLI mapping]
     RUNTIME --> ARTIFACT[session artifacts]
     RUNTIME --> TELEMETRY[best-effort metrics and tracing]
 ```
@@ -434,7 +419,7 @@ A fact is produced once and remains canonically ordered. Session artifacts may b
 | Compaction mechanics | runtime-owned compaction capability | `internal/compaction` |
 | Runtime observation | `runtime.RunObserver` | app mapper, artifacts, metrics, tracing adapters |
 | Child invocation | `subagent.Runner` | composition adapter to `runtime.ChildRunner` |
-| User interactions | runtime and app request/response ports | TUI or remote adapter implementations |
+| User interactions | runtime and app request/response ports | TUI or embedded host implementations |
 
 ## Architecture Enforcement
 

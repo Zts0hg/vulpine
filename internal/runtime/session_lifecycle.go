@@ -66,7 +66,6 @@ type AgentSessionSnapshot struct {
 type RuntimeHarness struct {
 	store        SessionStore
 	dependencies HarnessDependencies
-	limiters     map[ProfileName]chan struct{}
 	mu           sync.Mutex
 	open         map[session.ID]struct{}
 }
@@ -92,7 +91,6 @@ type AgentSession struct {
 	contextPreparedTurns   map[contextTurnKey]bool
 	releaseLease           func()
 	dependencies           HarnessDependencies
-	limiter                chan struct{}
 }
 
 /* NewRuntimeHarness constructs a shared harness around the supplied persistence port. */
@@ -107,18 +105,8 @@ func NewRuntimeHarness(store SessionStore, configured ...HarnessDependencies) (*
 	if len(configured) == 1 {
 		dependencies = configured[0]
 	}
-	limiters := make(map[ProfileName]chan struct{})
-	for _, name := range profileOrder {
-		profile, err := ResolveProfile(name)
-		if err != nil {
-			return nil, err
-		}
-		if capacity := profile.Snapshot().MaxConcurrency; capacity > 0 {
-			limiters[name] = make(chan struct{}, capacity)
-		}
-	}
 	return &RuntimeHarness{
-		store: store, dependencies: dependencies, limiters: limiters,
+		store: store, dependencies: dependencies,
 		open: make(map[session.ID]struct{}),
 	}, nil
 }
@@ -235,25 +223,17 @@ func (s *AgentSession) BeginRun(ctx context.Context, spec RunSpec) (*RunScope, e
 	if spec.AllowedTools != nil && s.profile.Snapshot().Name != ChildRun {
 		log.Printf("[slash] restricting next run to allowed tools: %v", resolved.AllowedTools())
 	}
-	if err := s.acquireCapacity(ctx); err != nil {
-		s.release()
-		return nil, err
-	}
-
 	record := s.record
 	storedRun, err := s.store.StartRun(&record, spec.Prompt)
 	if err != nil {
-		s.releaseCapacity()
 		s.release()
 		return nil, fmt.Errorf("start stored run: %w", err)
 	}
 	if storedRun == nil {
-		s.releaseCapacity()
 		s.release()
 		return nil, errors.New("start stored run returned nil")
 	}
 	if storedRun.SessionID != s.record.ID {
-		s.releaseCapacity()
 		s.release()
 		return nil, fmt.Errorf("stored run session %q does not match live session %q", storedRun.SessionID, s.record.ID)
 	}
@@ -352,7 +332,7 @@ func (h *RuntimeHarness) newAgentSession(profile Profile, stored *session.Stored
 	copy := *stored
 	result := &AgentSession{
 		harness: h, store: h.store, profile: profile, record: copy, gate: make(chan struct{}, 1),
-		dependencies: h.dependencies, limiter: h.limiters[profileSnapshot.Name],
+		dependencies:           h.dependencies,
 		contextInitialPrepared: make(map[session.RunID]bool),
 		contextPreparedTurns:   make(map[contextTurnKey]bool),
 		releaseLease:           releaseLease,
@@ -420,24 +400,6 @@ func (s *AgentSession) lock(ctx context.Context) error {
 
 func (s *AgentSession) release() {
 	s.gate <- struct{}{}
-}
-
-func (s *AgentSession) acquireCapacity(ctx context.Context) error {
-	if s.limiter == nil {
-		return nil
-	}
-	select {
-	case <-ctx.Done():
-		return ctx.Err()
-	case s.limiter <- struct{}{}:
-		return nil
-	}
-}
-
-func (s *AgentSession) releaseCapacity() {
-	if s.limiter != nil {
-		<-s.limiter
-	}
 }
 
 func contextError(ctx context.Context) error {

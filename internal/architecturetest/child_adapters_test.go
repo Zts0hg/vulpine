@@ -54,7 +54,7 @@ func TestIACHD006ChildInvocationAdaptersRemainHeadlessAndSinglePath(t *testing.T
 				if err != nil {
 					t.Fatal(err)
 				}
-				for _, forbidden := range []string{"/internal/tui", "/internal/feishu", "/internal/agentops", "/internal/benchmark"} {
+				for _, forbidden := range []string{"/internal/tui", "/internal/benchmark"} {
 					if strings.HasSuffix(path, forbidden) {
 						name := filepath.Base(path)
 						if spec.Name != nil {

@@ -15,8 +15,6 @@ func TestProfilesResolveToConfirmedFlatSnapshots(t *testing.T) {
 	}{
 		{TUIInteractive, ProfileSnapshot{Name: TUIInteractive, SessionLifecycle: "selectable_multi_run", SessionSource: session.SOURCECLI, ExplicitSession: true, ContinueLatest: true, ForceNewSession: true, WorkspaceScope: "launch_fixed", ModelScope: "mutable_future_runs", ContextBudgetPolicy: "selected_model", ModelStreaming: true, ModelDeltaObservation: true, DefaultMaxTurns: 0, TurnLimitMutable: true, Scheduling: "session_serial", ToolCeiling: "ask_user_question,bash,delegate_task,edit_file,read_file,read_todo,skill,update_todo,write_file", QuestionPort: "interactive", PlanReview: true, PermissionPolicy: "interactive", DefaultThinking: false, ThinkingMutable: true, MemoryPolicy: "session_automemory_async", Checkpoint: true, Rewind: true, CompactionPolicy: "automatic_and_manual", ExtractionPolicy: "asynchronous", ObservationPolicy: "ordered_lifecycle_and_deltas", MaxDelegationDepth: 1}},
 		{CLIExec, ProfileSnapshot{Name: CLIExec, SessionLifecycle: "selectable_single_run", SessionSource: session.SOURCECLI, ExplicitSession: true, ContinueLatest: true, ForceNewSession: true, WorkspaceScope: "invocation_fixed", ModelScope: "run_fixed", ContextBudgetPolicy: "selected_model", ModelStreaming: true, DefaultMaxTurns: 0, TurnLimitMutable: true, Scheduling: "synchronous_once", ToolCeiling: "bash,delegate_task,edit_file,read_file,read_todo,skill,update_todo,write_file", PermissionPolicy: "none", DefaultThinking: false, ThinkingMutable: true, MemoryPolicy: "session_automemory_drained", Checkpoint: true, CompactionPolicy: "automatic", ExtractionPolicy: "tracked_and_drained", ObservationPolicy: "final_only", MaxDelegationDepth: 1}},
-		{FeishuRemote, ProfileSnapshot{Name: FeishuRemote, SessionLifecycle: "remote_reusable", SessionSource: session.SOURCEFeishu, ForceNewSession: true, WorkspaceScope: "process_fixed", ModelScope: "process_fixed", ContextBudgetPolicy: "process_model", DefaultMaxTurns: 20, MaxTurnsCeiling: 20, DefaultTaskTimeout: 5 * time.Minute, MaxConcurrency: 4, Scheduling: "global_bounded_session_serial", ToolCeiling: "bash,delegate_task,edit_file,read_file,read_todo,update_todo,write_file", PermissionPolicy: "ask_remote_approval", MemoryPolicy: "session_automemory_async", CompactionPolicy: "automatic", ExtractionPolicy: "fire_and_forget", ObservationPolicy: "facts_no_deltas", MaxDelegationDepth: 1}},
-		{AgentOpsTask, ProfileSnapshot{Name: AgentOpsTask, SessionLifecycle: "fresh_per_task", SessionSource: session.SOURCEFeishu, WorkspaceScope: "process_fixed", ModelScope: "task_fixed", ContextBudgetPolicy: "task_model", DefaultMaxTurns: 24, MaxTurnsCeiling: 24, DefaultTaskTimeout: 5 * time.Minute, MaxConcurrency: 4, Scheduling: "global_bounded", ToolCeiling: "bash,delegate_task,edit_file,log_search,read_file,read_todo,update_todo,write_file", PermissionPolicy: "ask_remote_approval", MemoryPolicy: "session_automemory_async", CompactionPolicy: "automatic", ExtractionPolicy: "fire_and_forget", ObservationPolicy: "terminal_only", MaxDelegationDepth: 1}},
 		{BenchmarkEval, ProfileSnapshot{Name: BenchmarkEval, SessionLifecycle: "fresh_per_repeat", SessionSource: session.SOURCECLI, WorkspaceScope: "fresh_fixture_copy", ModelScope: "settings_resolved", ContextBudgetPolicy: "case_model", DefaultMaxTurns: 12, TurnLimitMutable: true, DefaultTaskTimeout: 10 * time.Minute, TaskTimeoutMutable: true, Scheduling: "serial_repeats", ToolCeiling: "bash,edit_file,read_file,read_todo,update_todo,write_file", PermissionPolicy: "none", MemoryPolicy: "session_only", CompactionPolicy: "automatic", ExtractionPolicy: "none", ObservationPolicy: "structured_evaluation", MaxDelegationDepth: 0}},
 		{ChildRun, ProfileSnapshot{Name: ChildRun, SessionLifecycle: "fresh_child", SessionSource: session.SOURCESubagent, WorkspaceScope: "parent_inherited", ModelScope: "parent_inherited", ContextBudgetPolicy: "parent_model_snapshot", DefaultMaxTurns: 200, MaxTurnsCeiling: 200, TurnLimitMutable: true, Scheduling: "parent_waits", ToolCeiling: "bash,edit_file,read_file,write_file", PermissionPolicy: "parent_ceiling", DefaultReadOnly: true, ReadOnlyMutable: true, MemoryPolicy: "isolated_session_shared_readonly_automemory", CompactionPolicy: "automatic", ExtractionPolicy: "none", ObservationPolicy: "typed_parent_report", DefaultDelegationDepth: 1, MaxDelegationDepth: 1}},
 		{AutodevPipeline, ProfileSnapshot{Name: AutodevPipeline, SessionLifecycle: "fresh_per_item_attempt", SessionSource: session.SOURCECLI, WorkspaceScope: "item_worktree", ModelScope: "config_override", ContextBudgetPolicy: "item_model", DefaultMaxTurns: 0, TurnLimitMutable: true, Scheduling: "serial_items", ToolCeiling: "AskUserQuestion,ask_user_question,bash,delegate_task,edit_file,read_file,read_todo,skill,update_todo,write_file", QuestionPort: "engineer", PermissionPolicy: "full_access_no_human", MemoryPolicy: "session_automemory_async", Checkpoint: true, CompactionPolicy: "automatic", ExtractionPolicy: "item_owned_drain_close", ObservationPolicy: "typed_core_outcome", MaxDelegationDepth: 1}},
@@ -34,11 +32,13 @@ func TestProfilesResolveToConfirmedFlatSnapshots(t *testing.T) {
 		})
 	}
 
-	if names := ProfileNames(); !reflect.DeepEqual(names, []ProfileName{TUIInteractive, CLIExec, FeishuRemote, AgentOpsTask, BenchmarkEval, ChildRun, AutodevPipeline, Embedded}) {
+	if names := ProfileNames(); !reflect.DeepEqual(names, []ProfileName{TUIInteractive, CLIExec, BenchmarkEval, ChildRun, AutodevPipeline, Embedded}) {
 		t.Fatalf("profile names = %v", names)
 	}
-	if _, err := ResolveProfile(ProfileName("unknown")); err == nil {
-		t.Fatal("unknown profile resolved")
+	for _, name := range []ProfileName{"unknown", "FeishuRemote", "AgentOpsTask"} {
+		if _, err := ResolveProfile(name); err == nil {
+			t.Errorf("unexpected profile %q resolved", name)
+		}
 	}
 	for _, name := range ProfileNames() {
 		snapshot := mustProfile(t, name).Snapshot()
@@ -117,24 +117,13 @@ func TestRunSpecResolvesImmutableNarrowedToolSnapshot(t *testing.T) {
 }
 
 func TestRunSpecCannotRelaxBudgetThinkingOrDelegationCeilings(t *testing.T) {
-	feishu := mustProfile(t, FeishuRemote)
-	if _, err := feishu.Resolve(RunSpec{MaxTurns: intValue(21)}); err == nil {
-		t.Fatal("Feishu turn ceiling expanded")
-	}
-	if _, err := feishu.Resolve(RunSpec{MaxTurns: intValue(0)}); err == nil {
-		t.Fatal("Feishu bounded turn ceiling became unlimited")
-	}
-	if got, err := feishu.Resolve(RunSpec{MaxTurns: intValue(10)}); err != nil || got.Snapshot().MaxTurns != 10 {
-		t.Fatalf("Feishu narrowed turns = %#v, %v", got.Snapshot(), err)
-	}
-	if _, err := feishu.Resolve(RunSpec{Thinking: boolValue(true)}); err == nil {
-		t.Fatal("Feishu enabled forbidden thinking")
-	}
-
 	child := mustProfile(t, ChildRun)
-	resolved, err := child.Resolve(RunSpec{ReadOnly: boolValue(true), AllowedTools: []string{"read_file", "bash"}, DelegationDepth: intValue(1)})
+	resolved, err := child.Resolve(RunSpec{MaxTurns: intValue(10), ReadOnly: boolValue(true), AllowedTools: []string{"read_file", "bash"}, DelegationDepth: intValue(1)})
 	if err != nil {
 		t.Fatal(err)
+	}
+	if got := resolved.Snapshot().MaxTurns; got != 10 {
+		t.Fatalf("child narrowed turns = %d, want 10", got)
 	}
 	if got, want := resolved.Snapshot().AllowedTools, "bash,read_file"; got != want {
 		t.Fatalf("read-only child tools = %q, want %q", got, want)
@@ -145,6 +134,7 @@ func TestRunSpecCannotRelaxBudgetThinkingOrDelegationCeilings(t *testing.T) {
 	}
 	for _, spec := range []RunSpec{
 		{DelegationDepth: intValue(2)},
+		{Thinking: boolValue(true)},
 		{MaxTurns: intValue(201)},
 		{MaxTurns: intValue(0)},
 	} {
@@ -169,18 +159,12 @@ func TestRunSpecValidationRejectsContradictoryDynamicInput(t *testing.T) {
 }
 
 func TestSessionSelectionRespectsPerProfileCeilings(t *testing.T) {
-	feishu := mustProfile(t, FeishuRemote)
-	if _, err := feishu.Resolve(RunSpec{ForceNewSession: true}); err != nil {
-		t.Fatalf("Feishu force-new rejected: %v", err)
-	}
-	for _, spec := range []RunSpec{{SessionID: "existing"}, {ContinueLatest: true}} {
-		if _, err := feishu.Resolve(spec); err == nil {
-			t.Fatalf("Feishu accepted unsupported session selection: %#v", spec)
-		}
-	}
-	for _, name := range []ProfileName{AgentOpsTask, BenchmarkEval, ChildRun, AutodevPipeline} {
-		if _, err := mustProfile(t, name).Resolve(RunSpec{ForceNewSession: true}); err == nil {
-			t.Fatalf("%s accepted caller-controlled session selection", name)
+	for _, name := range []ProfileName{BenchmarkEval, ChildRun, AutodevPipeline} {
+		profile := mustProfile(t, name)
+		for _, spec := range []RunSpec{{ForceNewSession: true}, {SessionID: "existing"}, {ContinueLatest: true}} {
+			if _, err := profile.Resolve(spec); err == nil {
+				t.Fatalf("%s accepted caller-controlled session selection: %+v", name, spec)
+			}
 		}
 	}
 }
@@ -196,11 +180,8 @@ func TestTaskTimeoutResolvesOnlyForProfilePermittedVariation(t *testing.T) {
 	if _, err := benchmark.Resolve(RunSpec{TaskTimeout: durationValue(0)}); err == nil {
 		t.Fatal("benchmark accepted non-positive case timeout")
 	}
-	if _, err := mustProfile(t, FeishuRemote).Resolve(RunSpec{TaskTimeout: durationValue(time.Minute)}); err == nil {
-		t.Fatal("Feishu accepted a run override for its fixed task timeout")
-	}
-	if got, err := mustProfile(t, FeishuRemote).Resolve(RunSpec{}); err != nil || got.Snapshot().TaskTimeout != 5*time.Minute {
-		t.Fatalf("Feishu fixed timeout = %v, %v", got.Snapshot().TaskTimeout, err)
+	if _, err := mustProfile(t, CLIExec).Resolve(RunSpec{TaskTimeout: durationValue(time.Minute)}); err == nil {
+		t.Fatal("CLI accepted a task timeout override")
 	}
 }
 

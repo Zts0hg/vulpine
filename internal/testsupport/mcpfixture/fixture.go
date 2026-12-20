@@ -6,7 +6,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"github.com/Zts0hg/vulpine/internal/approval"
 	"github.com/Zts0hg/vulpine/internal/provider"
 	"github.com/Zts0hg/vulpine/internal/schema"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -121,20 +120,4 @@ func (f *Fixture) Active() int {
 		}
 	}
 	return n
-}
-
-/* Messenger resolves the actual remote approval callback synchronously in tests. */
-type Messenger struct {
-	Store    *approval.Store
-	Approved bool
-	Requests atomic.Int32
-}
-
-func (m *Messenger) SendText(_ context.Context, _ string, text string) error {
-	_, id, ok := strings.Cut(text, "ApprovalID: ")
-	if !ok {
-		return nil
-	}
-	m.Requests.Add(1)
-	return m.Store.Resolve(strings.TrimSpace(id), approval.Result{Approved: m.Approved})
 }

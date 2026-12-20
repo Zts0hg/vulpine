@@ -18,10 +18,10 @@
         <mxCell id="p1_entry_cli" value="一次性命令入口&lt;br&gt;CLI 执行任务" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#6AA3D8;fontSize=14;fontStyle=1;fontColor=#233142;arcSize=8;" vertex="1" parent="1">
           <mxGeometry x="390" y="165" width="220" height="70" as="geometry" />
         </mxCell>
-        <mxCell id="p1_entry_chat" value="企业聊天入口&lt;br&gt;Feishu 消息与审批" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#6AA3D8;fontSize=14;fontStyle=1;fontColor=#233142;arcSize=8;" vertex="1" parent="1">
+        <mxCell id="p1_entry_embed" value="Go 嵌入入口&lt;br&gt;宿主管理会话" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#6AA3D8;fontSize=14;fontStyle=1;fontColor=#233142;arcSize=8;" vertex="1" parent="1">
           <mxGeometry x="660" y="165" width="220" height="70" as="geometry" />
         </mxCell>
-        <mxCell id="p1_entry_ops" value="运维分析入口&lt;br&gt;日志诊断任务" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#6AA3D8;fontSize=14;fontStyle=1;fontColor=#233142;arcSize=8;" vertex="1" parent="1">
+        <mxCell id="p1_entry_autodev" value="Autodev 入口&lt;br&gt;在独立工作树中执行待办" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#6AA3D8;fontSize=14;fontStyle=1;fontColor=#233142;arcSize=8;" vertex="1" parent="1">
           <mxGeometry x="930" y="165" width="220" height="70" as="geometry" />
         </mxCell>
         <mxCell id="p1_entry_bench" value="自动化评测入口&lt;br&gt;基准用例驱动" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#6AA3D8;fontSize=14;fontStyle=1;fontColor=#233142;arcSize=8;" vertex="1" parent="1">
@@ -74,7 +74,7 @@
         <mxCell id="p1_cap_model" value="模型协议适配&lt;br&gt;统一消息到不同模型协议" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#D46A6A;fontSize=13;fontStyle=1;fontColor=#233142;arcSize=8;" vertex="1" parent="1">
           <mxGeometry x="100" y="825" width="250" height="75" as="geometry" />
         </mxCell>
-        <mxCell id="p1_cap_tools" value="工具能力层&lt;br&gt;文件、命令、待办、日志、技能" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#D46A6A;fontSize=13;fontStyle=1;fontColor=#233142;arcSize=8;" vertex="1" parent="1">
+        <mxCell id="p1_cap_tools" value="工具能力层&lt;br&gt;文件、命令、待办、MCP、技能" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#D46A6A;fontSize=13;fontStyle=1;fontColor=#233142;arcSize=8;" vertex="1" parent="1">
           <mxGeometry x="390" y="825" width="250" height="75" as="geometry" />
         </mxCell>
         <mxCell id="p1_cap_policy" value="安全与恢复机制&lt;br&gt;检查点、审批、错误恢复、提醒" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#D46A6A;fontSize=13;fontStyle=1;fontColor=#233142;arcSize=8;" vertex="1" parent="1">
@@ -83,7 +83,7 @@
         <mxCell id="p1_cap_delegate" value="子任务委派&lt;br&gt;独立会话处理边界清晰子任务" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#D46A6A;fontSize=13;fontStyle=1;fontColor=#233142;arcSize=8;" vertex="1" parent="1">
           <mxGeometry x="970" y="825" width="250" height="75" as="geometry" />
         </mxCell>
-        <mxCell id="p1_cap_external" value="外部服务&lt;br&gt;模型服务、聊天平台、本地工作区" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#D46A6A;fontSize=13;fontStyle=1;fontColor=#233142;arcSize=8;" vertex="1" parent="1">
+        <mxCell id="p1_cap_external" value="外部服务&lt;br&gt;模型服务、MCP 服务、本地工作区" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#D46A6A;fontSize=13;fontStyle=1;fontColor=#233142;arcSize=8;" vertex="1" parent="1">
           <mxGeometry x="1260" y="825" width="250" height="75" as="geometry" />
         </mxCell>
 
@@ -93,10 +93,10 @@
         <mxCell id="p1_e_entry_app2" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeColor=#52616B;endArrow=block;endFill=1;exitX=0.5;exitY=1;entryX=0.3;entryY=0;" edge="1" parent="1" source="p1_entry_cli" target="p1_app_orchestrator">
           <mxGeometry relative="1" as="geometry" />
         </mxCell>
-        <mxCell id="p1_e_entry_app3" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeColor=#52616B;endArrow=block;endFill=1;exitX=0.5;exitY=1;entryX=0.5;entryY=0;" edge="1" parent="1" source="p1_entry_chat" target="p1_app_orchestrator">
+        <mxCell id="p1_e_entry_app3" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeColor=#52616B;endArrow=block;endFill=1;exitX=0.5;exitY=1;entryX=0.5;entryY=0;" edge="1" parent="1" source="p1_entry_embed" target="p1_app_orchestrator">
           <mxGeometry relative="1" as="geometry" />
         </mxCell>
-        <mxCell id="p1_e_entry_app4" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeColor=#52616B;endArrow=block;endFill=1;exitX=0.5;exitY=1;entryX=0.7;entryY=0;" edge="1" parent="1" source="p1_entry_ops" target="p1_app_orchestrator">
+        <mxCell id="p1_e_entry_app4" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeColor=#52616B;endArrow=block;endFill=1;exitX=0.5;exitY=1;entryX=0.7;entryY=0;" edge="1" parent="1" source="p1_entry_autodev" target="p1_app_orchestrator">
           <mxGeometry relative="1" as="geometry" />
         </mxCell>
         <mxCell id="p1_e_entry_app5" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeColor=#52616B;endArrow=block;endFill=1;exitX=0.5;exitY=1;entryX=0.9;entryY=0;" edge="1" parent="1" source="p1_entry_bench" target="p1_app_orchestrator">
@@ -147,7 +147,7 @@
         <mxCell id="p2_user" value="1 用户提交任务&lt;br&gt;自然语言目标或命令" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#E9F3FF;strokeColor=#6AA3D8;fontSize=14;fontStyle=1;fontColor=#233142;arcSize=8;" vertex="1" parent="1">
           <mxGeometry x="70" y="145" width="220" height="80" as="geometry" />
         </mxCell>
-        <mxCell id="p2_ingress" value="2 入口标准化&lt;br&gt;终端、命令、聊天、评测统一为任务" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#E9F3FF;strokeColor=#6AA3D8;fontSize=14;fontStyle=1;fontColor=#233142;arcSize=8;" vertex="1" parent="1">
+        <mxCell id="p2_ingress" value="2 入口标准化&lt;br&gt;终端、命令、宿主、Autodev 与评测任务" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#E9F3FF;strokeColor=#6AA3D8;fontSize=14;fontStyle=1;fontColor=#233142;arcSize=8;" vertex="1" parent="1">
           <mxGeometry x="360" y="145" width="260" height="80" as="geometry" />
         </mxCell>
         <mxCell id="p2_orchestrate" value="3 应用编排&lt;br&gt;选择会话、配置模型、装配能力" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FDF1E3;strokeColor=#D8954D;fontSize=14;fontStyle=1;fontColor=#233142;arcSize=8;" vertex="1" parent="1">
@@ -179,10 +179,10 @@
         <mxCell id="p2_tool_registry" value="工具能力注册&lt;br&gt;按任务暴露可用能力和限制" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#6D8791;fontSize=14;fontStyle=1;fontColor=#233142;arcSize=8;" vertex="1" parent="1">
           <mxGeometry x="390" y="405" width="220" height="80" as="geometry" />
         </mxCell>
-        <mxCell id="p2_tool_impl" value="本地与扩展能力&lt;br&gt;文件读写、命令执行、待办、技能、子任务、日志搜索" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#6D8791;fontSize=13;fontStyle=1;fontColor=#233142;arcSize=8;" vertex="1" parent="1">
+        <mxCell id="p2_tool_impl" value="本地与扩展能力&lt;br&gt;文件读写、命令执行、待办、技能、子任务、MCP" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#6D8791;fontSize=13;fontStyle=1;fontColor=#233142;arcSize=8;" vertex="1" parent="1">
           <mxGeometry x="650" y="395" width="150" height="100" as="geometry" />
         </mxCell>
-        <mxCell id="p2_workspace" value="工作区与外部系统&lt;br&gt;项目文件、本地命令、聊天平台、日志目录" style="shape=cylinder3d;boundedLbl=1;backgroundOutline=1;size=15;whiteSpace=wrap;html=1;fillColor=#EAF0F2;strokeColor=#6D8791;fontSize=13;fontStyle=1;fontColor=#233142;" vertex="1" parent="1">
+        <mxCell id="p2_workspace" value="工作区与外部系统&lt;br&gt;项目文件、本地命令、MCP 服务" style="shape=cylinder3d;boundedLbl=1;backgroundOutline=1;size=15;whiteSpace=wrap;html=1;fillColor=#EAF0F2;strokeColor=#6D8791;fontSize=13;fontStyle=1;fontColor=#233142;" vertex="1" parent="1">
           <mxGeometry x="395" y="515" width="210" height="70" as="geometry" />
         </mxCell>
 
@@ -202,7 +202,7 @@
           <mxGeometry x="1065" y="760" width="230" height="80" as="geometry" />
         </mxCell>
 
-        <mxCell id="p2_output" value="6 结果返回&lt;br&gt;终端展示、命令输出、聊天回复、评测结果" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#E9F3FF;strokeColor=#6AA3D8;fontSize=15;fontStyle=1;fontColor=#233142;arcSize=8;" vertex="1" parent="1">
+        <mxCell id="p2_output" value="6 结果返回&lt;br&gt;终端展示、命令输出、宿主事件、评测结果" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#E9F3FF;strokeColor=#6AA3D8;fontSize=15;fontStyle=1;fontColor=#233142;arcSize=8;" vertex="1" parent="1">
           <mxGeometry x="610" y="970" width="380" height="80" as="geometry" />
         </mxCell>
 
@@ -290,17 +290,17 @@
           <mxGeometry x="650" y="420" width="300" height="120" as="geometry" />
         </mxCell>
 
-        <mxCell id="p3_ingress" value="入口接入可替换&lt;br&gt;TUI、CLI、聊天平台、评测任务&lt;br&gt;&lt;br&gt;边界：提交任务、接收进度、展示结果" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#E9F3FF;strokeColor=#6AA3D8;fontSize=14;fontStyle=1;fontColor=#233142;arcSize=8;" vertex="1" parent="1">
+        <mxCell id="p3_ingress" value="入口接入可替换&lt;br&gt;TUI、CLI、Go 宿主、Autodev、评测任务&lt;br&gt;&lt;br&gt;边界：提交任务、接收进度、展示结果" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#E9F3FF;strokeColor=#6AA3D8;fontSize=14;fontStyle=1;fontColor=#233142;arcSize=8;" vertex="1" parent="1">
           <mxGeometry x="90" y="145" width="320" height="145" as="geometry" />
         </mxCell>
         <mxCell id="p3_model" value="模型通道可替换&lt;br&gt;OpenAI 兼容、Claude 兼容、未来协议&lt;br&gt;&lt;br&gt;边界：统一消息、工具意图、用量信息" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FFF4F4;strokeColor=#D46A6A;fontSize=14;fontStyle=1;fontColor=#233142;arcSize=8;" vertex="1" parent="1">
           <mxGeometry x="640" y="135" width="320" height="145" as="geometry" />
         </mxCell>
-        <mxCell id="p3_output" value="输出通道可替换&lt;br&gt;终端界面、命令行输出、聊天回复&lt;br&gt;&lt;br&gt;边界：生命周期事件、最终消息、错误反馈" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#E9F3FF;strokeColor=#6AA3D8;fontSize=14;fontStyle=1;fontColor=#233142;arcSize=8;" vertex="1" parent="1">
+        <mxCell id="p3_output" value="输出通道可替换&lt;br&gt;终端界面、命令行输出、宿主回调&lt;br&gt;&lt;br&gt;边界：生命周期事件、最终消息、错误反馈" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#E9F3FF;strokeColor=#6AA3D8;fontSize=14;fontStyle=1;fontColor=#233142;arcSize=8;" vertex="1" parent="1">
           <mxGeometry x="1190" y="145" width="320" height="145" as="geometry" />
         </mxCell>
 
-        <mxCell id="p3_tools" value="工具能力可扩展&lt;br&gt;文件、命令、待办、技能、子任务、日志搜索&lt;br&gt;&lt;br&gt;边界：工具描述、调用参数、执行结果" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#F7F9FC;strokeColor=#6D8791;fontSize=14;fontStyle=1;fontColor=#233142;arcSize=8;" vertex="1" parent="1">
+        <mxCell id="p3_tools" value="工具能力可扩展&lt;br&gt;文件、命令、待办、技能、子任务、MCP&lt;br&gt;&lt;br&gt;边界：工具描述、调用参数、执行结果" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#F7F9FC;strokeColor=#6D8791;fontSize=14;fontStyle=1;fontColor=#233142;arcSize=8;" vertex="1" parent="1">
           <mxGeometry x="90" y="465" width="320" height="155" as="geometry" />
         </mxCell>
         <mxCell id="p3_policy" value="策略机制可叠加&lt;br&gt;检查点、审批、安全拦截、错误恢复、提醒&lt;br&gt;&lt;br&gt;边界：执行前决策、运行中提示、恢复动作" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FDF1E3;strokeColor=#D8954D;fontSize=14;fontStyle=1;fontColor=#233142;arcSize=8;" vertex="1" parent="1">
