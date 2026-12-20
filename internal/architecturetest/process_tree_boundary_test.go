@@ -81,30 +81,3 @@ func TestWindowsProcessTreeConsumersUseSharedPreStartBoundary(t *testing.T) {
 		t.Error("Unix process-tree cleanup signals a reapable command PID instead of its ownership-anchored PGID")
 	}
 }
-
-func TestFileDeliveryStoreUnsupportedPlatformLockFailsClosed(t *testing.T) {
-	root := moduleRoot(t)
-	source, err := os.ReadFile(filepath.Join(root, "internal", "feishu", "delivery_lock_other.go"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	text := string(source)
-	if strings.Contains(text, "operation()") {
-		t.Fatal("unsupported delivery-store lock fallback executes without a cross-process lock")
-	}
-	if !strings.Contains(text, "unsupported") {
-		t.Fatal("unsupported delivery-store lock fallback does not fail closed with an explicit unsupported error")
-	}
-}
-
-func TestWindowsFileDeliveryStoreCommitFlushesRenamedAuthority(t *testing.T) {
-	root := moduleRoot(t)
-	source, err := os.ReadFile(filepath.Join(root, "internal", "feishu", "delivery_commit_windows.go"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	text := string(source)
-	if !strings.Contains(text, "syncRootedDeliveryStoreFile(root, targetPath)") {
-		t.Fatal("Windows delivery-store commit does not flush the renamed rooted authority to stable storage")
-	}
-}

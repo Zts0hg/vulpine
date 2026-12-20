@@ -2,7 +2,7 @@
 
 A scenario package is an independently maintained distribution unit loaded by Vulpine. It may contain skills, executable workflows, custom tools or a combination. The core module stays in the Vulpine repository; scenario repositories do not become source dependencies compiled into the Vulpine executable. A package author can build and version a worker independently, then deliver a compatible artifact to an unchanged Vulpine host.
 
-The implementation adds package management to `vulpine package ...`, interactive invocation to the Vulpine TUI, and programmatic invocation to the public Go host. It does not add a scheduler, daemon or network server. Existing remote/Autodev/benchmark entry points retain their existing contracts; this feature does not define a new extension-loading protocol for every adapter.
+The implementation adds package management to `vulpine package ...`, interactive invocation to the Vulpine TUI, and programmatic invocation to the public Go host. It does not add a scheduler, daemon or network server. Autodev and benchmarks retain their existing contracts.
 
 ## Skills-only package
 

@@ -50,13 +50,8 @@ func ProtectedAt(path, selectedHome string) bool {
 	return protectedIdentity(abs, info, selectedHome)
 }
 
-/* ProtectedHandle checks the identity observed on a rooted, opened log before reading. */
-func ProtectedHandle(path string, info os.FileInfo) bool {
-	abs, err := filepath.Abs(path)
-	return err != nil || reserved(abs) || protectedIdentity(abs, info, "")
-}
-
-/* protectedIdentity matches the opened object even if its original alias has changed. */
+/* protectedIdentity compares file metadata with credential stores in the
+ * process home, the selected home and ancestor directories of abs. */
 func protectedIdentity(abs string, info os.FileInfo, selectedHome string) bool {
 	home, _ := os.UserHomeDir()
 	if sameStore(info, home) || (selectedHome != home && sameStore(info, selectedHome)) {

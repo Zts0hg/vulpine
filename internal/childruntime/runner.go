@@ -56,8 +56,6 @@ type ParentProfile string
 const (
 	TUIInteractive  ParentProfile = "TUIInteractive"
 	CLIExec         ParentProfile = "CLIExec"
-	FeishuRemote    ParentProfile = "FeishuRemote"
-	AgentOpsTask    ParentProfile = "AgentOpsTask"
 	AutodevPipeline ParentProfile = "AutodevPipeline"
 )
 

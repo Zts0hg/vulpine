@@ -16,10 +16,6 @@ const (
 	TUIInteractive ProfileName = "TUIInteractive"
 	/* CLIExec selects the synchronous command-line runtime policy. */
 	CLIExec ProfileName = "CLIExec"
-	/* FeishuRemote selects the reusable Feishu task runtime policy. */
-	FeishuRemote ProfileName = "FeishuRemote"
-	/* AgentOpsTask selects the fresh-session incident task runtime policy. */
-	AgentOpsTask ProfileName = "AgentOpsTask"
 	/* BenchmarkEval selects the isolated benchmark repeat runtime policy. */
 	BenchmarkEval ProfileName = "BenchmarkEval"
 	/* ChildRun selects the isolated depth-one child runtime policy. */
@@ -33,8 +29,6 @@ const (
 var profileOrder = [...]ProfileName{
 	TUIInteractive,
 	CLIExec,
-	FeishuRemote,
-	AgentOpsTask,
 	BenchmarkEval,
 	ChildRun,
 	AutodevPipeline,
@@ -59,7 +53,6 @@ type ProfileSnapshot struct {
 	TurnLimitMutable       bool
 	DefaultTaskTimeout     time.Duration
 	TaskTimeoutMutable     bool
-	MaxConcurrency         int
 	Scheduling             string
 	ToolCeiling            string
 	QuestionPort           string
@@ -100,7 +93,6 @@ type RunSpec struct {
 	Model             string
 	Effort            string
 	WorkDir           string
-	LogDir            string
 	Task              string
 	BenchmarkCase     string
 	ParentSessionID   session.ID
@@ -130,7 +122,6 @@ type RunSnapshot struct {
 	Model             string
 	Effort            string
 	WorkDir           string
-	LogDir            string
 	Task              string
 	BenchmarkCase     string
 	ParentSessionID   session.ID
@@ -152,7 +143,7 @@ type ResolvedRunSpec struct {
 	childPermission *ChildPermissionRequest
 }
 
-/* ProfileNames returns the seven established profiles followed by the additive embedded profile. */
+/* ProfileNames returns the supported profiles in catalog order. */
 func ProfileNames() []ProfileName {
 	result := make([]ProfileName, len(profileOrder))
 	copy(result, profileOrder[:])
@@ -217,7 +208,7 @@ func (p Profile) Resolve(spec RunSpec) (ResolvedRunSpec, error) {
 			Profile: p.snapshot.Name, Prompt: spec.Prompt, DisplayPrompt: spec.DisplayPrompt, UntrustedPrompt: spec.UntrustedPrompt,
 			SessionID: spec.SessionID, ForceNewSession: spec.ForceNewSession, ContinueLatest: spec.ContinueLatest,
 			CollaborationMode: spec.CollaborationMode, ProviderProtocol: spec.ProviderProtocol,
-			Model: spec.Model, Effort: spec.Effort, WorkDir: spec.WorkDir, LogDir: spec.LogDir,
+			Model: spec.Model, Effort: spec.Effort, WorkDir: spec.WorkDir,
 			Task: spec.Task, BenchmarkCase: spec.BenchmarkCase, ParentSessionID: spec.ParentSessionID,
 			MaxTurns: maxTurns, TaskTimeout: taskTimeout, Thinking: thinking, ReadOnly: readOnly,
 			AllowedTools: strings.Join(tools, ","), DelegationDepth: depth,

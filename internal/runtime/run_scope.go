@@ -106,6 +106,5 @@ func (s *RunScope) releaseAdmission() {
 		return
 	}
 	s.released = true
-	s.owner.releaseCapacity()
 	s.owner.release()
 }

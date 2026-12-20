@@ -16,28 +16,18 @@ import (
 // one-shot CLI). It is a var so tests can shrink it.
 var extractionTimeout = 2 * time.Minute
 
-// PerRunHooks bundles the per-run persistent-memory wiring shared by every
-// runner that drives the engine: a Tracker to attach to the main run's registry
-// (mutual exclusion) and an async extraction trigger fired at run end. It keeps
-// the CLI, Feishu, and AgentOps runners consistent without duplicating the
-// launch glue.
+// PerRunHooks tracks memory writes during a run and extracts memories after it ends.
 type PerRunHooks struct {
 	provider provider.LLMProvider
 	store    *Store
 	workDir  string
-
-	// FireFunc, when non-nil, replaces the default async extraction launcher.
-	// Tests use it to observe or simulate the hook synchronously.
-	FireFunc func(sess *session.StoredSession, runID string, tracker *Tracker)
 }
 
 // NewPerRunHooks builds hooks bound to a provider, memory store, and working
 // directory. The provider is read at fire time; callers that swap the provider
 // between runs (e.g. a /model switch) should construct fresh hooks per run.
 func NewPerRunHooks(p provider.LLMProvider, store *Store, workDir string) *PerRunHooks {
-	h := &PerRunHooks{provider: p, store: store, workDir: absWorkDir(workDir)}
-	h.FireFunc = h.fireExtractionAsync
-	return h
+	return &PerRunHooks{provider: p, store: store, workDir: absWorkDir(workDir)}
 }
 
 // NewTracker returns a fresh memory-write tracker for one run, watching both
@@ -62,22 +52,7 @@ func (h *PerRunHooks) RecordCallback(tracker *Tracker) func(schema.ToolCall, sch
 	}
 }
 
-// Fire launches the extraction hook over the completed run identified by runID.
-// It is fire-and-forget: the actual work runs in a detached, timeout-bounded
-// goroutine and never blocks the caller, suited to long-lived runners (the
-// interactive TUI) where the process outlives the run. When the tracker reports
-// an inline memory write this run, the extractor skips itself (mutual
-// exclusion). The launch call does not recover; callers that want launch-panic
-// isolation wrap the call.
-func (h *PerRunHooks) Fire(sess *session.StoredSession, runID string, tracker *Tracker) {
-	if h.FireFunc != nil {
-		h.FireFunc(sess, runID, tracker)
-		return
-	}
-	go h.fireWithTimeout(sess, runID, tracker)
-}
-
-// FireTracked is like Fire but registers the launch on the provided WaitGroup so
+// FireTracked registers extraction on the provided WaitGroup so
 // a short-lived runner (e.g. the one-shot CLI) can Wait for extraction to finish
 // before the process exits, preventing the detached goroutine from being killed
 // mid-call. The wait is bounded by extractionTimeout. Item-scoped runtimes may
@@ -97,13 +72,6 @@ func (h *PerRunHooks) FireTrackedContext(parent context.Context, wg *sync.WaitGr
 		defer wg.Done()
 		h.fireWithContext(parent, sess, runID, tracker)
 	}()
-}
-
-// fireWithTimeout runs the extraction pass under a timeout-bounded context so a
-// slow or unreachable provider cannot make the pass (or a caller draining it)
-// hang indefinitely.
-func (h *PerRunHooks) fireWithTimeout(sess *session.StoredSession, runID string, tracker *Tracker) {
-	h.fireWithContext(context.Background(), sess, runID, tracker)
 }
 
 func (h *PerRunHooks) fireWithContext(parent context.Context, sess *session.StoredSession, runID string, tracker *Tracker) {
@@ -139,10 +107,4 @@ func (h *PerRunHooks) RunExtraction(ctx context.Context, sess *session.StoredSes
 	if err := NewExtractor(h.provider, h.store, h.workDir).Run(ctx, messages, tracker); err != nil {
 		log.Printf("[automemory] extraction error (swallowed): %v", err)
 	}
-}
-
-// fireExtractionAsync is retained as the historical default FireFunc for tests
-// that override Fire via the FireFunc field.
-func (h *PerRunHooks) fireExtractionAsync(sess *session.StoredSession, runID string, tracker *Tracker) {
-	go h.fireWithTimeout(sess, runID, tracker)
 }

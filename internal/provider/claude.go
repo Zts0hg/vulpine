@@ -17,7 +17,6 @@ import (
 // ClaudeProvider implements LLMProvider using the Anthropic Messages protocol.
 // It can talk to Claude-compatible endpoints through a configured base URL.
 type ClaudeProvider struct {
-	taskLogin
 	apiKey     string
 	imageInput string
 	client     anthropic.Client

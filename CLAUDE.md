@@ -58,12 +58,8 @@ go run ./cmd/vulpine exec -model "glm-4.5-air" "your task"
 # Run one-shot with Plan Mode (generates PLAN.md/TODO.md first)
 go run ./cmd/vulpine exec -plan "your task"
 
-# Run AgentOps server (Feishu integration)
-go run cmd/agentops/main.go
-# Requires: FEISHU_APP_ID, FEISHU_APP_SECRET, FEISHU_VERIFICATION_TOKEN, FEISHU_ENCRYPT_KEY, AGENTOPS_WORKDIR, AGENTOPS_LOGDIR
-
 # Run benchmarks
-go run cmd/bench/main.go
+go run ./cmd/bench -case benchmarks/cases/counter_race.yaml
 ```
 
 ### Testing (TDD Workflow)
@@ -163,8 +159,7 @@ gofmt -l .
 | Command | Purpose |
 |---------|---------|
 | `cmd/vulpine` | CLI agent with Plan Mode and Thinking options |
-| `cmd/agentops` | Feishu/Lark integration for production incident analysis |
-| `cmd/feishu` | Feishu webhook gateway |
+| `cmd/tui-preview` | Live terminal preview for development |
 | `cmd/bench` | Benchmark runner for validating agent behavior |
 
 ### Important Rules

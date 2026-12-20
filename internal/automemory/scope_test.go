@@ -79,11 +79,8 @@ func TestFilePathRejectsTraversalSlugs(t *testing.T) {
 	}
 }
 
-// TestDirsNormalizesRelativeWorkDirToAbsolute ensures a relative workDir (e.g.
-// AGENTOPS_WORKDIR=.) derives the same project key as its absolute form, so
-// project memories are co-located with sessions regardless of how the caller
-// expressed the path. session.FileStore absolutizes workDir before keying; the
-// automemory store must do the same.
+/* TestDirsNormalizesRelativeWorkDirToAbsolute verifies that relative paths
+ * and their absolute forms share the project key used for sessions. */
 func TestDirsNormalizesRelativeWorkDirToAbsolute(t *testing.T) {
 	home := t.TempDir()
 	absWorkDir := t.TempDir()

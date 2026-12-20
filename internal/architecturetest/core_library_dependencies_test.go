@@ -64,7 +64,7 @@ TestCoreLibraryBackEdgesRemainForbidden retains the established inner-package
 ceilings and keeps presentation dependent on application-owned scenario ports.
 */
 func TestCoreLibraryBackEdgesRemainForbidden(t *testing.T) {
-	for _, from := range []string{"internal/runtime", "internal/engine", "internal/app", "internal/tui", "internal/cli", "internal/feishu", "internal/agentops"} {
+	for _, from := range []string{"internal/runtime", "internal/engine", "internal/app", "internal/tui", "internal/cli"} {
 		for _, to := range []string{
 			"agent", "extension", "vulpine", "internal/agenthost", "internal/packageconfig",
 			"internal/packageinstall", "internal/extensionproc", "internal/packageloader",

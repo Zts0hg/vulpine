@@ -302,61 +302,6 @@ func TestRuntimeHarnessTerminalObserverUsesFreshBoundedContext(t *testing.T) {
 	}
 }
 
-func TestRuntimeHarnessEnforcesProfileCapacityAcrossDistinctSessions(t *testing.T) {
-	store := newLifecycleStore()
-	started := make(chan struct{}, 5)
-	release := make(chan struct{})
-	dependencies := successfulHarnessDependencies(nil)
-	dependencies.NewModel = func(_ context.Context, request RunAssembly) (engine.ModelInvoker, error) {
-		return runtimeModelInvokerFunc(func(ctx context.Context, _ engine.RunContext) (engine.ModelResult, error) {
-			started <- struct{}{}
-			select {
-			case <-ctx.Done():
-				return engine.ModelResult{}, ctx.Err()
-			case <-release:
-				return completedModelResult(), nil
-			}
-		}), nil
-	}
-	harness, _ := NewRuntimeHarness(store, dependencies)
-	sessions := make([]*AgentSession, 5)
-	for index := range sessions {
-		sessions[index], _ = harness.CreateSession(context.Background(), FeishuRemote, SessionOptions{WorkDir: "/workspace"})
-	}
-
-	errs := make(chan error, len(sessions)-1)
-	for _, agentSession := range sessions[:4] {
-		go func(agentSession *AgentSession) {
-			_, err := agentSession.Run(context.Background(), RunSpec{Prompt: "inspect"})
-			errs <- err
-		}(agentSession)
-	}
-	for range 4 {
-		<-started
-	}
-	blockedContext := newObservedCancelContext()
-	blockedResult := make(chan error, 1)
-	go func() {
-		_, err := sessions[4].Run(blockedContext, RunSpec{Prompt: "inspect"})
-		blockedResult <- err
-	}()
-	<-blockedContext.doneObserved
-	<-blockedContext.doneObserved
-	blockedContext.cancel()
-	if err := <-blockedResult; !errors.Is(err, context.Canceled) {
-		t.Fatalf("fifth run error = %v, want capacity wait cancellation", err)
-	}
-	if got := store.startCount(); got != 4 {
-		t.Fatalf("stored runs admitted = %d, want profile capacity 4", got)
-	}
-	close(release)
-	for range sessions[:4] {
-		if err := <-errs; err != nil {
-			t.Fatal(err)
-		}
-	}
-}
-
 func TestRuntimeHarnessReturnsArtifactPathsFromCanonicalToolFacts(t *testing.T) {
 	store := newLifecycleStore()
 	dependencies := successfulHarnessDependencies(nil)
@@ -719,36 +664,4 @@ func runtimeFactKinds(facts []RuntimeFact) []engine.FactKind {
 		result[index] = fact.Fact.Kind
 	}
 	return result
-}
-
-type observedCancelContext struct {
-	done         chan struct{}
-	doneObserved chan struct{}
-	once         sync.Once
-}
-
-func newObservedCancelContext() *observedCancelContext {
-	return &observedCancelContext{done: make(chan struct{}), doneObserved: make(chan struct{}, 4)}
-}
-
-func (*observedCancelContext) Deadline() (time.Time, bool) { return time.Time{}, false }
-
-func (c *observedCancelContext) Done() <-chan struct{} {
-	c.doneObserved <- struct{}{}
-	return c.done
-}
-
-func (c *observedCancelContext) Err() error {
-	select {
-	case <-c.done:
-		return context.Canceled
-	default:
-		return nil
-	}
-}
-
-func (*observedCancelContext) Value(any) any { return nil }
-
-func (c *observedCancelContext) cancel() {
-	c.once.Do(func() { close(c.done) })
 }

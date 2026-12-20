@@ -18,10 +18,10 @@
         <mxCell id="p1_entry_cli" value="One-shot Command Line&lt;br&gt;CLI-driven tasks" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#6AA3D8;fontSize=14;fontStyle=1;fontColor=#233142;arcSize=8;" vertex="1" parent="1">
           <mxGeometry x="390" y="165" width="220" height="70" as="geometry" />
         </mxCell>
-        <mxCell id="p1_entry_chat" value="Enterprise Chat&lt;br&gt;Feishu messages and approvals" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#6AA3D8;fontSize=14;fontStyle=1;fontColor=#233142;arcSize=8;" vertex="1" parent="1">
+        <mxCell id="p1_entry_embed" value="Embedded Go Host&lt;br&gt;Host-managed sessions" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#6AA3D8;fontSize=14;fontStyle=1;fontColor=#233142;arcSize=8;" vertex="1" parent="1">
           <mxGeometry x="660" y="165" width="220" height="70" as="geometry" />
         </mxCell>
-        <mxCell id="p1_entry_ops" value="Operations Analysis&lt;br&gt;Log diagnosis tasks" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#6AA3D8;fontSize=14;fontStyle=1;fontColor=#233142;arcSize=8;" vertex="1" parent="1">
+        <mxCell id="p1_entry_autodev" value="Autodev&lt;br&gt;Backlog items in worktrees" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#6AA3D8;fontSize=14;fontStyle=1;fontColor=#233142;arcSize=8;" vertex="1" parent="1">
           <mxGeometry x="930" y="165" width="220" height="70" as="geometry" />
         </mxCell>
         <mxCell id="p1_entry_bench" value="Automated Evaluation&lt;br&gt;Benchmark-driven runs" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#6AA3D8;fontSize=14;fontStyle=1;fontColor=#233142;arcSize=8;" vertex="1" parent="1">
@@ -74,7 +74,7 @@
         <mxCell id="p1_cap_model" value="Model Protocol Adapter&lt;br&gt;Unified messages to provider protocols" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#D46A6A;fontSize=13;fontStyle=1;fontColor=#233142;arcSize=8;" vertex="1" parent="1">
           <mxGeometry x="100" y="825" width="250" height="75" as="geometry" />
         </mxCell>
-        <mxCell id="p1_cap_tools" value="Tool Capabilities&lt;br&gt;Files, commands, todos, logs, skills" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#D46A6A;fontSize=13;fontStyle=1;fontColor=#233142;arcSize=8;" vertex="1" parent="1">
+        <mxCell id="p1_cap_tools" value="Tool Capabilities&lt;br&gt;Files, commands, todos, MCP, skills" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#D46A6A;fontSize=13;fontStyle=1;fontColor=#233142;arcSize=8;" vertex="1" parent="1">
           <mxGeometry x="390" y="825" width="250" height="75" as="geometry" />
         </mxCell>
         <mxCell id="p1_cap_policy" value="Safety and Recovery&lt;br&gt;Checkpoints, approvals, error recovery, reminders" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#D46A6A;fontSize=13;fontStyle=1;fontColor=#233142;arcSize=8;" vertex="1" parent="1">
@@ -83,7 +83,7 @@
         <mxCell id="p1_cap_delegate" value="Task Delegation&lt;br&gt;Isolated sessions for bounded subtasks" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#D46A6A;fontSize=13;fontStyle=1;fontColor=#233142;arcSize=8;" vertex="1" parent="1">
           <mxGeometry x="970" y="825" width="250" height="75" as="geometry" />
         </mxCell>
-        <mxCell id="p1_cap_external" value="External Services&lt;br&gt;Model services, chat platforms, local workspace" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#D46A6A;fontSize=13;fontStyle=1;fontColor=#233142;arcSize=8;" vertex="1" parent="1">
+        <mxCell id="p1_cap_external" value="External Services&lt;br&gt;Model services, MCP servers, local workspace" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#D46A6A;fontSize=13;fontStyle=1;fontColor=#233142;arcSize=8;" vertex="1" parent="1">
           <mxGeometry x="1260" y="825" width="250" height="75" as="geometry" />
         </mxCell>
 
@@ -93,10 +93,10 @@
         <mxCell id="p1_e_entry_app2" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeColor=#52616B;endArrow=block;endFill=1;exitX=0.5;exitY=1;entryX=0.3;entryY=0;" edge="1" parent="1" source="p1_entry_cli" target="p1_app_orchestrator">
           <mxGeometry relative="1" as="geometry" />
         </mxCell>
-        <mxCell id="p1_e_entry_app3" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeColor=#52616B;endArrow=block;endFill=1;exitX=0.5;exitY=1;entryX=0.5;entryY=0;" edge="1" parent="1" source="p1_entry_chat" target="p1_app_orchestrator">
+        <mxCell id="p1_e_entry_app3" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeColor=#52616B;endArrow=block;endFill=1;exitX=0.5;exitY=1;entryX=0.5;entryY=0;" edge="1" parent="1" source="p1_entry_embed" target="p1_app_orchestrator">
           <mxGeometry relative="1" as="geometry" />
         </mxCell>
-        <mxCell id="p1_e_entry_app4" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeColor=#52616B;endArrow=block;endFill=1;exitX=0.5;exitY=1;entryX=0.7;entryY=0;" edge="1" parent="1" source="p1_entry_ops" target="p1_app_orchestrator">
+        <mxCell id="p1_e_entry_app4" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeColor=#52616B;endArrow=block;endFill=1;exitX=0.5;exitY=1;entryX=0.7;entryY=0;" edge="1" parent="1" source="p1_entry_autodev" target="p1_app_orchestrator">
           <mxGeometry relative="1" as="geometry" />
         </mxCell>
         <mxCell id="p1_e_entry_app5" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeColor=#52616B;endArrow=block;endFill=1;exitX=0.5;exitY=1;entryX=0.9;entryY=0;" edge="1" parent="1" source="p1_entry_bench" target="p1_app_orchestrator">
@@ -147,7 +147,7 @@
         <mxCell id="p2_user" value="1 Submit Task&lt;br&gt;Natural-language goal or command" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#E9F3FF;strokeColor=#6AA3D8;fontSize=14;fontStyle=1;fontColor=#233142;arcSize=8;" vertex="1" parent="1">
           <mxGeometry x="70" y="145" width="220" height="80" as="geometry" />
         </mxCell>
-        <mxCell id="p2_ingress" value="2 Normalize Entry&lt;br&gt;Terminal, CLI, chat, and eval inputs become tasks" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#E9F3FF;strokeColor=#6AA3D8;fontSize=13;fontStyle=1;fontColor=#233142;arcSize=8;" vertex="1" parent="1">
+        <mxCell id="p2_ingress" value="2 Normalize Entry&lt;br&gt;Terminal, CLI, host, Autodev and evaluation tasks" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#E9F3FF;strokeColor=#6AA3D8;fontSize=13;fontStyle=1;fontColor=#233142;arcSize=8;" vertex="1" parent="1">
           <mxGeometry x="360" y="145" width="260" height="80" as="geometry" />
         </mxCell>
         <mxCell id="p2_orchestrate" value="3 Orchestrate Run&lt;br&gt;Select session, configure model, assemble capabilities" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FDF1E3;strokeColor=#D8954D;fontSize=13;fontStyle=1;fontColor=#233142;arcSize=8;" vertex="1" parent="1">
@@ -179,10 +179,10 @@
         <mxCell id="p2_tool_registry" value="Capability Registry&lt;br&gt;Expose allowed tools and limits for each task" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#6D8791;fontSize=13;fontStyle=1;fontColor=#233142;arcSize=8;" vertex="1" parent="1">
           <mxGeometry x="390" y="405" width="220" height="80" as="geometry" />
         </mxCell>
-        <mxCell id="p2_tool_impl" value="Local and Extended Capabilities&lt;br&gt;File edits, shell commands, todos, skills, subtasks, log search" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#6D8791;fontSize=12;fontStyle=1;fontColor=#233142;arcSize=8;" vertex="1" parent="1">
+        <mxCell id="p2_tool_impl" value="Local and Extended Capabilities&lt;br&gt;File edits, shell commands, todos, skills, subtasks, MCP" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#6D8791;fontSize=12;fontStyle=1;fontColor=#233142;arcSize=8;" vertex="1" parent="1">
           <mxGeometry x="630" y="395" width="185" height="100" as="geometry" />
         </mxCell>
-        <mxCell id="p2_workspace" value="Workspace and External Systems&lt;br&gt;Project files, local commands, chat platforms, log directories" style="shape=cylinder3d;boundedLbl=1;backgroundOutline=1;size=15;whiteSpace=wrap;html=1;fillColor=#EAF0F2;strokeColor=#6D8791;fontSize=12;fontStyle=1;fontColor=#233142;" vertex="1" parent="1">
+        <mxCell id="p2_workspace" value="Workspace and External Systems&lt;br&gt;Project files, local commands, MCP servers" style="shape=cylinder3d;boundedLbl=1;backgroundOutline=1;size=15;whiteSpace=wrap;html=1;fillColor=#EAF0F2;strokeColor=#6D8791;fontSize=12;fontStyle=1;fontColor=#233142;" vertex="1" parent="1">
           <mxGeometry x="395" y="515" width="210" height="70" as="geometry" />
         </mxCell>
 
@@ -202,7 +202,7 @@
           <mxGeometry x="1065" y="760" width="230" height="80" as="geometry" />
         </mxCell>
 
-        <mxCell id="p2_output" value="6 Return Results&lt;br&gt;TUI display, CLI output, chat replies, evaluation results" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#E9F3FF;strokeColor=#6AA3D8;fontSize=14;fontStyle=1;fontColor=#233142;arcSize=8;" vertex="1" parent="1">
+        <mxCell id="p2_output" value="6 Return Results&lt;br&gt;TUI display, CLI output, host events, evaluation results" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#E9F3FF;strokeColor=#6AA3D8;fontSize=14;fontStyle=1;fontColor=#233142;arcSize=8;" vertex="1" parent="1">
           <mxGeometry x="610" y="970" width="380" height="80" as="geometry" />
         </mxCell>
 
@@ -290,17 +290,17 @@
           <mxGeometry x="650" y="420" width="300" height="120" as="geometry" />
         </mxCell>
 
-        <mxCell id="p3_ingress" value="Replaceable Entry Adapters&lt;br&gt;TUI, CLI, chat platforms, evaluation runs&lt;br&gt;&lt;br&gt;Boundary: submit tasks, receive progress, present results" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#E9F3FF;strokeColor=#6AA3D8;fontSize=13;fontStyle=1;fontColor=#233142;arcSize=8;" vertex="1" parent="1">
+        <mxCell id="p3_ingress" value="Replaceable Entry Adapters&lt;br&gt;TUI, CLI, Go hosts, Autodev, evaluation runs&lt;br&gt;&lt;br&gt;Boundary: submit tasks, receive progress, present results" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#E9F3FF;strokeColor=#6AA3D8;fontSize=13;fontStyle=1;fontColor=#233142;arcSize=8;" vertex="1" parent="1">
           <mxGeometry x="90" y="145" width="320" height="145" as="geometry" />
         </mxCell>
         <mxCell id="p3_model" value="Replaceable Model Channels&lt;br&gt;OpenAI-compatible, Claude-compatible, future protocols&lt;br&gt;&lt;br&gt;Boundary: unified messages, tool intent, usage data" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FFF4F4;strokeColor=#D46A6A;fontSize=13;fontStyle=1;fontColor=#233142;arcSize=8;" vertex="1" parent="1">
           <mxGeometry x="640" y="135" width="320" height="145" as="geometry" />
         </mxCell>
-        <mxCell id="p3_output" value="Replaceable Output Channels&lt;br&gt;Terminal UI, CLI output, chat replies&lt;br&gt;&lt;br&gt;Boundary: lifecycle events, final messages, error feedback" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#E9F3FF;strokeColor=#6AA3D8;fontSize=13;fontStyle=1;fontColor=#233142;arcSize=8;" vertex="1" parent="1">
+        <mxCell id="p3_output" value="Replaceable Output Channels&lt;br&gt;Terminal UI, CLI output, host callbacks&lt;br&gt;&lt;br&gt;Boundary: lifecycle events, final messages, error feedback" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#E9F3FF;strokeColor=#6AA3D8;fontSize=13;fontStyle=1;fontColor=#233142;arcSize=8;" vertex="1" parent="1">
           <mxGeometry x="1190" y="145" width="320" height="145" as="geometry" />
         </mxCell>
 
-        <mxCell id="p3_tools" value="Extensible Tool Capabilities&lt;br&gt;Files, commands, todos, skills, subtasks, log search&lt;br&gt;&lt;br&gt;Boundary: tool descriptions, call parameters, execution results" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#F7F9FC;strokeColor=#6D8791;fontSize=13;fontStyle=1;fontColor=#233142;arcSize=8;" vertex="1" parent="1">
+        <mxCell id="p3_tools" value="Extensible Tool Capabilities&lt;br&gt;Files, commands, todos, skills, subtasks, MCP&lt;br&gt;&lt;br&gt;Boundary: tool descriptions, call parameters, execution results" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#F7F9FC;strokeColor=#6D8791;fontSize=13;fontStyle=1;fontColor=#233142;arcSize=8;" vertex="1" parent="1">
           <mxGeometry x="90" y="465" width="320" height="155" as="geometry" />
         </mxCell>
         <mxCell id="p3_policy" value="Composable Policy Mechanisms&lt;br&gt;Checkpoints, approvals, safety gates, recovery, reminders&lt;br&gt;&lt;br&gt;Boundary: pre-run decisions, runtime prompts, recovery actions" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FDF1E3;strokeColor=#D8954D;fontSize=13;fontStyle=1;fontColor=#233142;arcSize=8;" vertex="1" parent="1">

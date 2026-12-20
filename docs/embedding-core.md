@@ -1,6 +1,6 @@
 # Embed the Vulpine core
 
-Vulpine keeps one Go module, `github.com/Zts0hg/vulpine`. Applications import `agent` for owned public contracts and `vulpine` for default construction. Independently built package workers import `extension`. Existing CLI, TUI, remote integrations and benchmark code remain in this repository.
+Vulpine keeps one Go module, `github.com/Zts0hg/vulpine`. Applications import `agent` for owned public contracts and `vulpine` for default construction. Independently built package workers import `extension`. The CLI, TUI, Autodev and benchmarks share the same core.
 
 This guide describes the implementation in this branch; it does not imply that an earlier installed Vulpine release already exposes these APIs or commands. Go consumers should pin a released module version or commit containing the feature. During local development, use a separate module with a `replace github.com/Zts0hg/vulpine => /absolute/path/to/checkout` directive. No `internal/` imports are required.
 

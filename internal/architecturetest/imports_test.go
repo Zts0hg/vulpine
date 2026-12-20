@@ -194,7 +194,7 @@ func TestOnlyAuthorizedRuntimeClientsHaveProductionImports(t *testing.T) {
 			callers = append(callers, edge.From)
 		}
 	}
-	want := []string{"cmd/agentops", "cmd/bench", "cmd/feishu", "cmd/vulpine", "internal/agenthost", "internal/app", "internal/autodev", "internal/benchmark", "internal/childruntime", "internal/mcpintegration", "internal/packageloader", "internal/runtimecompaction", "internal/runtimejournal"}
+	want := []string{"cmd/bench", "cmd/vulpine", "internal/agenthost", "internal/app", "internal/autodev", "internal/benchmark", "internal/childruntime", "internal/mcpintegration", "internal/packageloader", "internal/runtimecompaction", "internal/runtimejournal"}
 	if fmt.Sprint(callers) != fmt.Sprint(want) {
 		t.Fatalf("target runtime production callers = %v, want authorized clients %v", callers, want)
 	}
@@ -687,6 +687,7 @@ func violationReason(edge importEdge) string {
 }
 
 func isPresentationPackage(path string) bool {
+	// The immutable migration baseline still classifies the retired adapters.
 	return hasPackagePrefix(path, "internal/tui") || path == "internal/cli" || path == "internal/feishu" || path == "internal/agentops"
 }
 
