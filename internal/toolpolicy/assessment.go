@@ -7,12 +7,16 @@ type Context struct {
 	Workspace string
 	CWD       string
 	Source    string
+	/* AllowsTool checks the caller's effective tools without exposing the invocation context. */
+	AllowsTool func(name string) bool `json:"-"`
 }
 
 // Behavior controls which approval path may handle an invocation.
 type Behavior string
 
 const (
+	/* BehaviorDeny rejects calls outside the tool's capability ceiling even with a grant. */
+	BehaviorDeny       Behavior = "deny"
 	BehaviorFastAllow  Behavior = "fast_allow"
 	BehaviorReviewable Behavior = "reviewable"
 	BehaviorHumanOnly  Behavior = "human_only"

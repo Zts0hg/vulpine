@@ -4,11 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os/exec"
 	"sync"
 	"time"
 
 	"github.com/Zts0hg/vulpine/internal/processtree"
+	"github.com/Zts0hg/vulpine/internal/toolpolicy"
 )
 
 const (
@@ -24,10 +26,11 @@ type BashCommandRunner interface {
 	Run(ctx context.Context, workDir, command string, timeout time.Duration) BashCommandResult
 }
 
-// BashProcessSupervisor owns every shell process started by one ChildRun.
+// BashProcessSupervisor owns every shell process started by one run.
 type BashProcessSupervisor struct {
 	mu          sync.Mutex
 	closed      bool
+	cleanupErr  error
 	active      map[*supervisedBashProcess]struct{}
 	beforeStart func(active int)
 }
@@ -58,9 +61,36 @@ func (s *BashProcessSupervisor) Run(ctx context.Context, workDir, command string
 	output := newBoundedOutput(MaxBashOutputBytes)
 	cmd.Stdout = output
 	cmd.Stderr = output
+	result := s.runProcess(runCtx, cmd)
+	result.Output = output.String()
+	result.Truncated = output.Truncated()
+	return result
+}
+
+/*
+RunSkillShell preserves sh semantics and the caller's stdout limit for skill
+embeddings. Hooks discard output. Cleanup errors remain visible to StopAndWait
+even when the skill treats a command failure as a nonterminal diagnostic.
+*/
+func (s *BashProcessSupervisor) RunSkillShell(ctx context.Context, workDir, command string, stdout io.Writer) error {
+	if !toolpolicy.ManagedShellAllowed(command) {
+		return errors.New("Service skill rejected background, detached, or unclassified shell execution.")
+	}
+	cmd := exec.Command("sh", "-c", command)
+	cmd.Dir = workDir
+	cmd.Stdout = stdout
+	return s.runProcess(ctx, cmd).Err
+}
+
+/* runProcess owns registration, cancellation and reaping for both bash and skill sh commands. */
+func (s *BashProcessSupervisor) runProcess(runCtx context.Context, cmd *exec.Cmd) BashCommandResult {
 	process := &supervisedBashProcess{cmd: cmd, done: make(chan struct{})}
 
 	s.mu.Lock()
+	if err := runCtx.Err(); err != nil {
+		s.mu.Unlock()
+		return BashCommandResult{Err: err, TimedOut: errors.Is(err, context.DeadlineExceeded)}
+	}
 	if s.closed {
 		s.mu.Unlock()
 		return BashCommandResult{Err: errors.New("child Bash supervisor is closed")}
@@ -98,14 +128,12 @@ func (s *BashProcessSupervisor) Run(ctx context.Context, workDir, command string
 	}
 	if !reaped {
 		return BashCommandResult{
-			Output:    output.String(),
-			Truncated: output.Truncated(),
-			TimedOut:  errors.Is(runCtx.Err(), context.DeadlineExceeded),
-			Err:       errors.Join(runCtx.Err(), fmt.Errorf("child Bash process tree was not reaped within %s", bashReapTimeout)),
+			TimedOut: errors.Is(runCtx.Err(), context.DeadlineExceeded),
+			Err:      errors.Join(runCtx.Err(), fmt.Errorf("child Bash process tree was not reaped within %s", bashReapTimeout)),
 		}
 	}
 
-	result := BashCommandResult{Output: output.String(), Truncated: output.Truncated(), Err: process.waitErr}
+	result := BashCommandResult{Err: process.waitErr}
 	if runCtx.Err() != nil {
 		result.Err = runCtx.Err()
 		result.TimedOut = errors.Is(runCtx.Err(), context.DeadlineExceeded)
@@ -123,9 +151,36 @@ func (s *BashProcessSupervisor) wait(process *supervisedBashProcess) {
 	process.waitErr = process.cmd.Wait()
 	process.cleanupErr = process.tree.Close(bashReapTimeout)
 	s.mu.Lock()
+	if process.cleanupErr != nil {
+		s.cleanupErr = errors.Join(s.cleanupErr, process.cleanupErr)
+	}
 	delete(s.active, process)
 	close(process.done)
 	s.mu.Unlock()
+}
+
+/*
+StopAndWait closes admission and waits for every remaining process group
+before transferring a service worktree. A caller timeout alone cannot make
+the worktree available to a new owner.
+*/
+func (s *BashProcessSupervisor) StopAndWait() error {
+	s.mu.Lock()
+	s.closed = true
+	active := make([]*supervisedBashProcess, 0, len(s.active))
+	for process := range s.active {
+		active = append(active, process)
+	}
+	s.mu.Unlock()
+	for _, process := range active {
+		_ = process.tree.Signal(true)
+	}
+	for _, process := range active {
+		<-process.done
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.cleanupErr
 }
 
 // Cleanup stops admission, terminates all active process groups, and waits for

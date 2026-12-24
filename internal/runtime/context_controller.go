@@ -102,6 +102,7 @@ type ContextController struct {
 	collected    bool
 	systemPrompt string
 	initialized  bool
+	serviceIDs   serviceToolIDs
 	messages     []engine.Message
 	/* injected mirrors messages one-to-one and marks transient context notices
 	 * that were appended after the previous prepare, so the pre-turn compaction
@@ -310,8 +311,12 @@ func (c *ContextController) RequestChanges(ctx context.Context, changes []engine
 	for _, change := range changes {
 		message := cloneContextMessage(change.Message)
 		if change.Kind == engine.ConversationAppendMessage {
-			if _, err := c.session.commitMessage(c.scope, message, ""); err != nil {
+			record, err := c.session.commitMessage(c.scope, message, "")
+			if err != nil {
 				return err
+			}
+			if c.session.record.Source == session.SOURCEService {
+				c.serviceIDs.project(record.RunID, record.Seq, &message)
 			}
 		}
 		c.messages = append(c.messages, message)
@@ -416,7 +421,7 @@ func (c *ContextController) initialize(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	c.messages = projectStoredContext(c.systemPrompt, c.session.record.TranscriptPath(), state, records)
+	c.messages = projectStoredContext(c.systemPrompt, &c.session.record, state, records)
 	c.injected = make([]bool, len(c.messages))
 	c.injectedTurn = make([]int, len(c.messages))
 	c.initialized = true
@@ -482,7 +487,7 @@ func (c *ContextController) compact(ctx context.Context, request engine.Conversa
 		if err != nil {
 			return nil, err
 		}
-		c.messages = projectStoredContext(c.systemPrompt, c.session.record.TranscriptPath(), state, records)
+		c.messages = projectStoredContext(c.systemPrompt, &c.session.record, state, records)
 	} else {
 		c.messages = cloneContextMessages(proposal.Messages)
 	}
@@ -650,13 +655,67 @@ func baselineMessageWriteLabel(message engine.Message) string {
 	}
 }
 
+// serviceToolIDs correlates anonymous calls in the model's copy only. Both
+// provider encoders and compaction use nonempty IDs to recognize results.
+type serviceToolIDs struct {
+	run     session.RunID
+	pending []string
+}
+
+func (p *serviceToolIDs) project(run session.RunID, seq int64, msg *engine.Message) {
+	if run != p.run || msg.Role == engine.RoleAssistant {
+		p.run, p.pending = run, nil
+	}
+	if msg.Role == engine.RoleUser && len(p.pending) > 0 {
+		if id := p.pending[0]; id != "" && msg.ToolCallID == "" {
+			msg.ToolCallID = id
+			// A generated ID must never confer additional authority.
+			msg.Untrusted = true
+		}
+		p.pending = p.pending[1:]
+		return
+	}
+	if msg.Role != engine.RoleAssistant {
+		return
+	}
+	var used map[string]bool
+	for i, call := range msg.ToolCalls {
+		if call.ID != "" {
+			continue
+		}
+		if used == nil {
+			p.pending = make([]string, len(msg.ToolCalls))
+			used = make(map[string]bool, len(msg.ToolCalls))
+			for _, other := range msg.ToolCalls {
+				used[other.ID] = true
+			}
+		}
+		base := fmt.Sprintf("svc_%d_%d", seq, i)
+		id := base
+		for suffix := 1; used[id]; suffix++ {
+			id = fmt.Sprintf("%s_%d", base, suffix)
+		}
+		used[id] = true
+		msg.ToolCalls[i].ID = id
+		p.pending[i] = id
+	}
+}
+
 func (s *AgentSession) contextSnapshot() ([]session.MessageRecord, *session.CompactState, error) {
 	s.contextMu.Lock()
 	defer s.contextMu.Unlock()
 	if err := s.ensureContextLoadedLocked(); err != nil {
 		return nil, nil, err
 	}
-	return cloneMessageRecords(s.contextRecords), cloneCompactState(s.contextCompactState), nil
+	records := cloneMessageRecords(s.contextRecords)
+	if s.record.Source == session.SOURCEService {
+		var ids serviceToolIDs
+		for i := range records {
+			r := &records[i]
+			ids.project(r.RunID, r.Seq, &r.Message)
+		}
+	}
+	return records, cloneCompactState(s.contextCompactState), nil
 }
 
 func (s *AgentSession) ensureContextLoadedLocked() error {
@@ -673,6 +732,12 @@ func (s *AgentSession) ensureContextLoadedLocked() error {
 		/* The baseline loaded the compact state while assembling the run's
 		 * initial context, so a load failure carries the assembly chain. */
 		return fmt.Errorf("组装 Session 上下文失败: %w", err)
+	}
+	// Check service recovery before caching either input. A summary beyond
+	// the restored log would hide the next command from the provider.
+	if record.Source == session.SOURCEService && state != nil && state.Summary != "" &&
+		(state.CoveredUntilSeq < 0 || state.CoveredUntilSeq >= int64(len(records))) {
+		return ErrSessionRecoveryRequired
 	}
 	s.contextRecords = cloneMessageRecords(records)
 	s.contextCompactState = cloneCompactState(state)
@@ -716,16 +781,36 @@ func projectCompactionInput(state *session.CompactState, records []session.Messa
 	return messages
 }
 
-func projectStoredContext(systemPrompt, transcriptPath string, state *session.CompactState, records []session.MessageRecord) []engine.Message {
+func projectStoredContext(systemPrompt string, stored *session.StoredSession, state *session.CompactState, records []session.MessageRecord) []engine.Message {
 	messages := []engine.Message{{Role: engine.RoleSystem, Content: systemPrompt}}
 	covered := int64(-1)
 	if state != nil && state.Summary != "" {
 		covered = state.CoveredUntilSeq
-		messages = append(messages, engine.Message{Role: engine.RoleUser, Content: prompt.CompactedSummary(state.Summary, transcriptPath)})
+		messages = append(messages, engine.Message{Role: engine.RoleUser, Content: prompt.CompactedSummary(state.Summary, stored.TranscriptPath())})
 	}
-	for _, record := range records {
-		if record.Seq > covered {
-			messages = append(messages, cloneContextMessage(record.Message))
+	for i := 0; i < len(records); i++ {
+		if records[i].Seq <= covered {
+			continue
+		}
+		msg := cloneContextMessage(records[i].Message)
+		messages = append(messages, msg)
+		if stored.Source != session.SOURCEService || msg.Role != engine.RoleAssistant || len(msg.ToolCalls) == 0 {
+			continue
+		}
+
+		// A cancellation or crash can leave a saved request with only some
+		// results. Close that batch in provider input only. Never run a tool
+		// again or turn a missing outcome into evidence of success.
+		results := session.SavedToolResults(records[i:])
+		for _, result := range results {
+			messages = append(messages, cloneContextMessage(result.Message))
+		}
+		i += len(results)
+		for _, call := range msg.ToolCalls[len(results):] {
+			messages = append(messages, engine.Message{
+				Role: engine.RoleUser, ToolCallID: call.ID, IsError: true, Untrusted: true,
+				Content: "上次任务中断，工具结果未保存，操作效果未确认。请先核实状态，勿自动重试。",
+			})
 		}
 	}
 	return messages

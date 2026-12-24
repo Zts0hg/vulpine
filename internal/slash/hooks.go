@@ -18,7 +18,7 @@ func ExecuteHooks(ctx context.Context, h *FrontmatterHooks, workDir string, time
 	if h == nil || h.Before == "" {
 		return nil
 	}
-	runHook(ctx, "before", h.Before, workDir, timeout)
+	runHook(ctx, "before", h.Before, workDir, timeout, nil)
 	return nil
 }
 
@@ -28,22 +28,29 @@ func ExecuteAfterHook(ctx context.Context, h *FrontmatterHooks, workDir string, 
 	if h == nil || h.After == "" {
 		return nil
 	}
-	runHook(ctx, "after", h.After, workDir, timeout)
+	runHook(ctx, "after", h.After, workDir, timeout, nil)
 	return nil
 }
 
-func runHook(ctx context.Context, phase, command, workDir string, timeout time.Duration) {
+func runHook(ctx context.Context, phase, command, workDir string, timeout time.Duration, managed ManagedShell) {
+	if command == "" {
+		return
+	}
 	if timeout <= 0 {
 		timeout = DefaultHookTimeout
 	}
 	hookCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	cmd := exec.CommandContext(hookCtx, "sh", "-c", command)
-	configureEmbeddedShellCommand(cmd)
-	if workDir != "" {
+	var err error
+	if managed != nil {
+		err = managed(hookCtx, workDir, command, nil)
+	} else {
+		cmd := exec.CommandContext(hookCtx, "sh", "-c", command)
+		configureEmbeddedShellCommand(cmd)
 		cmd.Dir = workDir
+		err = cmd.Run()
 	}
-	if err := cmd.Run(); err != nil {
+	if err != nil {
 		if observer := hookObserver(ctx); observer != nil {
 			observer(HookDiagnostic{Phase: phase, Err: err})
 		}

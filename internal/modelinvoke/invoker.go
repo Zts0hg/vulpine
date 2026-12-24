@@ -6,6 +6,7 @@ package modelinvoke
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"reflect"
 
@@ -20,6 +21,8 @@ type Config struct {
 	OnSuccess       func()
 	IsPromptTooLong func(error) bool
 	Streaming       bool
+	// AssignMissingToolCallIDs gives anonymous calls an ID before persistence and execution.
+	AssignMissingToolCallIDs bool
 }
 
 /* Invoker creates isolated target-engine model runs over one provider transport. */
@@ -83,6 +86,15 @@ func (i *runInvoker) Invoke(ctx context.Context, request engine.RunContext, emit
 		return engine.ModelResult{}, errors.New("provider returned empty response")
 	}
 	message := cloneMessage(schema.NormalizeMessage(*response.Message))
+	if i.config.AssignMissingToolCallIDs {
+		// A provider may return named calls without IDs. Assign them before
+		// the engine records the request or tools choose output filenames.
+		for j := range message.ToolCalls {
+			if message.ToolCalls[j].ID == "" {
+				message.ToolCalls[j].ID = "call_" + rand.Text()
+			}
+		}
+	}
 	if notices != "" {
 		message.Content = notices + "\n" + message.Content
 	}

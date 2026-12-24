@@ -27,7 +27,7 @@ func processRegistration() extension.Registration {
 		if call.CallID == "exit" {
 			os.Exit(7)
 		}
-		if call.CallID == "wait" {
+		if call.CallID == "wait" || call.CallID == "cleanup" {
 			var args struct {
 				Marker string `json:"marker"`
 			}
@@ -38,6 +38,17 @@ func processRegistration() extension.Registration {
 				return agent.ToolResult{}, err
 			}
 			<-ctx.Done()
+			if call.CallID == "cleanup" {
+				if err := os.WriteFile(args.Marker+".cancelled", []byte("cancelled"), 0600); err != nil {
+					return agent.ToolResult{}, err
+				}
+				for {
+					if _, err := os.Stat(args.Marker + ".release"); err == nil {
+						break
+					}
+					time.Sleep(5 * time.Millisecond)
+				}
+			}
 			return agent.ToolResult{Text: call.CallID}, ctx.Err()
 		}
 		return agent.ToolResult{Text: call.CallID}, nil

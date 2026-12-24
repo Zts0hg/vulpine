@@ -92,7 +92,7 @@ func (s *embeddedSession) runBound(ctx context.Context, request agent.RunRequest
 }
 
 /* InvokeScenario binds the shared dispatcher to one admitted public session operation. */
-func (s *embeddedSession) InvokeScenario(ctx context.Context, request agent.ScenarioRequest, observer agent.Observer) (agent.ScenarioResult, error) {
+func (s *embeddedSession) InvokeScenario(ctx context.Context, request agent.ScenarioRequest, observer agent.Observer) (result agent.ScenarioResult, invokeErr error) {
 	operation, err := s.begin(ctx)
 	if err != nil {
 		failure := publicFailure(err, agent.CodeExecutionFailed, "admission", s.Info().ID, "")
@@ -103,7 +103,26 @@ func (s *embeddedSession) InvokeScenario(ctx context.Context, request agent.Scen
 		return agent.ScenarioResult{EntryID: request.EntryID, Status: status, Failure: failure}, failure
 	}
 	defer s.end()
-	return s.dispatcher().Invoke(operation, request, observer)
+	if s.host.composition.service == nil {
+		return s.dispatcher(nil).Invoke(operation, request, observer)
+	}
+	/* Explicit skill preparation and after-hooks run outside any model run,
+	   so they need an owner that lives for the full scenario invocation. */
+	services := s.core.Services().(*sessionResources)
+	if services.shellFailure != nil {
+		failure := publicFailure(services.shellFailure, agent.CodeRecoveryRequired, "admission", s.Info().ID, "")
+		return agent.ScenarioResult{EntryID: request.EntryID, Status: agent.StatusFailed, Failure: failure}, failure
+	}
+	supervisor := tools.NewBashProcessSupervisor()
+	defer func() {
+		if err := supervisor.StopAndWait(); err != nil {
+			services.shellFailure = errors.Join(services.shellFailure, err)
+			result.Status = agent.StatusFailed
+			result.Failure = publicFailure(err, agent.CodeRecoveryRequired, "cleanup", s.Info().ID, "")
+			invokeErr = errors.Join(invokeErr, result.Failure)
+		}
+	}()
+	return s.dispatcher(supervisor.RunSkillShell).Invoke(operation, request, observer)
 }
 
 /* Cancel signals the active operation and never waits for its callbacks or core cleanup. */

@@ -3,6 +3,7 @@ package slash
 import (
 	"context"
 	"errors"
+	"io"
 	"time"
 
 	"github.com/Zts0hg/vulpine/internal/toolprotocol"
@@ -40,6 +41,7 @@ type PermissionAwareForkRunner interface {
 // package or the file system.
 type Executor struct {
 	forkRunner   ForkRunner
+	managedShell ManagedShell
 	workDir      string
 	shellTimeout time.Duration
 	hookTimeout  time.Duration
@@ -47,6 +49,14 @@ type Executor struct {
 
 // ExecutorOption configures an Executor at construction time.
 type ExecutorOption func(*Executor)
+
+/* ManagedShell runs a foreground sh command under the caller's process supervisor. A nil stdout discards output. */
+type ManagedShell func(ctx context.Context, workDir, command string, stdout io.Writer) error
+
+/* WithManagedShell binds both shell embeddings and hooks to the same run owner. */
+func WithManagedShell(run ManagedShell) ExecutorOption {
+	return func(e *Executor) { e.managedShell = run }
+}
 
 // WithForkRunner installs the ForkRunner used by fork-mode commands. When
 // no ForkRunner is supplied, fork-mode commands return an error.
@@ -137,8 +147,10 @@ type ExecutionResult struct {
 // ExecutionPlan is a side-effect-free description shared by permission
 // assessment and execution.
 type ExecutionPlan struct {
-	Template      string
-	Commands      []string
+	Template string
+	Commands []string
+	/* ManagedShell requires every planned shell command to meet the service foreground policy. */
+	ManagedShell  bool
 	Fork          bool
 	AllowedTools  []string
 	Effort        string
@@ -178,6 +190,7 @@ func (e *Executor) planArguments(cmd *Command, args []string, sessionID string, 
 	return ExecutionPlan{
 		Template:      template,
 		Commands:      commands,
+		ManagedShell:  e.managedShell != nil,
 		Fork:          isForkMode(cmd),
 		AllowedTools:  copyPlanTools(cmd.Frontmatter.AllowedTools, preserveEmpty),
 		Effort:        cmd.Frontmatter.Effort,
@@ -218,13 +231,16 @@ func (e *Executor) ExecutePrepared(ctx context.Context, plan ExecutionPlan) (Exe
 	plan = cloneExecutionPlan(plan)
 
 	shellWorkDir := e.workDir
-	processed, err := ExecuteEmbeddedShell(ctx, plan.Template, shellWorkDir, e.shellTimeout)
+	processed, err := executeEmbeddedShell(ctx, plan.Template, shellWorkDir, e.shellTimeout, e.managedShell)
 	if err != nil {
 		return ExecutionResult{}, err
 	}
 	processed = ReplaceVariables(processed, plan.variables)
 
-	_ = ExecuteHooks(ctx, plan.Hooks, shellWorkDir, e.hookTimeout)
+	hooks := plan.Hooks
+	if hooks != nil {
+		runHook(ctx, "before", hooks.Before, shellWorkDir, e.hookTimeout, e.managedShell)
+	}
 
 	if plan.Fork {
 		if e.forkRunner == nil {
@@ -238,7 +254,9 @@ func (e *Executor) ExecutePrepared(ctx context.Context, plan ExecutionPlan) (Exe
 		// Fork mode completes synchronously inside Execute, so the
 		// after-hook runs here — regardless of forkErr — to mirror
 		// "after the command's execution completes".
-		_ = ExecuteAfterHook(ctx, plan.Hooks, shellWorkDir, e.hookTimeout)
+		if hooks != nil {
+			runHook(ctx, "after", hooks.After, shellWorkDir, e.hookTimeout, e.managedShell)
+		}
 		if forkErr != nil {
 			return ExecutionResult{Content: out, Fork: true}, forkErr
 		}
@@ -250,7 +268,6 @@ func (e *Executor) ExecutePrepared(ctx context.Context, plan ExecutionPlan) (Exe
 	// is responsible for invoking AfterHook when that run completes.
 	// Deferring inside Execute would fire the hook before the model has
 	// touched the content, defeating REQ-012.
-	hooks := plan.Hooks
 	timeout := e.hookTimeout
 	var afterHook func(context.Context)
 	if hooks != nil && hooks.After != "" {
@@ -259,7 +276,7 @@ func (e *Executor) ExecutePrepared(ctx context.Context, plan ExecutionPlan) (Exe
 			if observer != nil {
 				finishCtx = WithHookObserver(finishCtx, observer)
 			}
-			_ = ExecuteAfterHook(finishCtx, hooks, shellWorkDir, timeout)
+			runHook(finishCtx, "after", hooks.After, shellWorkDir, timeout, e.managedShell)
 		}
 	}
 	return ExecutionResult{

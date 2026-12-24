@@ -32,7 +32,7 @@ func TestProfilesResolveToConfirmedFlatSnapshots(t *testing.T) {
 		})
 	}
 
-	if names := ProfileNames(); !reflect.DeepEqual(names, []ProfileName{TUIInteractive, CLIExec, BenchmarkEval, ChildRun, AutodevPipeline, Embedded}) {
+	if names := ProfileNames(); !reflect.DeepEqual(names, []ProfileName{TUIInteractive, CLIExec, BenchmarkEval, ChildRun, AutodevPipeline, Embedded, Service}) {
 		t.Fatalf("profile names = %v", names)
 	}
 	for _, name := range []ProfileName{"unknown", "FeishuRemote", "AgentOpsTask"} {
@@ -48,6 +48,25 @@ func TestProfilesResolveToConfirmedFlatSnapshots(t *testing.T) {
 		if snapshot.ModelDeltaObservation && !snapshot.ModelStreaming {
 			t.Errorf("%s observes model deltas without streaming", name)
 		}
+	}
+}
+
+/* TestServiceSessionPolicy keeps scheduling in the service and state in the session. */
+func TestServiceSessionPolicy(t *testing.T) {
+	p := mustProfile(t, Service)
+	s := p.Snapshot()
+	if s.DefaultTaskTimeout != 0 || s.ExtractionPolicy != "none" || s.MemoryPolicy != "session_only" || s.MaxDelegationDepth != 1 || s.CompactionPolicy != "automatic" || s.SessionSource != "service" {
+		t.Fatalf("unexpected service policy: %+v", s)
+	}
+	for _, turns := range []int{0, 1, 401} {
+		r, err := p.Resolve(RunSpec{MaxTurns: &turns})
+		if err != nil || r.Snapshot().MaxTurns != turns || r.Snapshot().TaskTimeout != 0 {
+			t.Fatalf("turns=%d resolved=%+v error=%v", turns, r.Snapshot(), err)
+		}
+	}
+	timeout := time.Minute
+	if _, err := p.Resolve(RunSpec{TaskTimeout: &timeout}); err == nil {
+		t.Fatal("a wall timer overrides the scheduler's human-wait exclusion")
 	}
 }
 

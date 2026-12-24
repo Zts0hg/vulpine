@@ -23,19 +23,32 @@ func (c *composition) toolRegistry(ctx context.Context, a vulpineruntime.RunAsse
 	if !ok {
 		return nil, fmt.Errorf("embedded session resources are unavailable")
 	}
-	coordinator := permission.NewCoordinator(permission.Config{State: services.permission, Workspace: c.config.WorkDir, CWD: c.config.WorkDir, Approver: approvalResponder{responder: c.config.PermissionResponder}})
+	coordinator := c.approvals(services)
 	registry := tools.NewRegistry()
 	registry.Register(tools.NewReadFileTool(c.config.WorkDir).WithUserHome(c.config.UserHome))
 	registry.Register(tools.NewWriteFileTool(c.config.WorkDir).WithUserHome(c.config.UserHome))
-	registry.Register(tools.NewBashTool(c.config.WorkDir))
+	if c.service != nil {
+		registry.Register(tools.NewManagedBashTool(c.config.WorkDir, r.shell))
+	} else {
+		registry.Register(tools.NewBashTool(c.config.WorkDir))
+	}
 	registry.Register(tools.NewEditFileTool(c.config.WorkDir).WithUserHome(c.config.UserHome))
 	registry.Register(tools.NewReadTodoTool(a.Session.RootDir))
 	registry.Register(tools.NewUpdateTodoTool(a.Session.RootDir))
-	childConfig := childruntime.Config{Provider: r.provider, WorkDir: c.config.WorkDir, HomeDir: c.config.UserHome, ParentProfile: childruntime.ParentProfile(vulpineruntime.Embedded), ProviderProtocol: r.model.Protocol, Model: r.model.Model, Effort: a.Spec.Effort, Services: a.Services, ParentTools: a.AllowedTools, Permission: coordinator, MaxTurns: a.Spec.MaxTurns}
+	childConfig := c.childConfig(childruntime.Config{Provider: r.provider, ProviderProtocol: r.model.Protocol, Model: r.model.Model, Effort: a.Spec.Effort, Services: a.Services, ParentTools: a.AllowedTools, Permission: coordinator, MaxTurns: a.Spec.MaxTurns})
+	if c.service != nil && c.service.Ask != nil {
+		registry.Register(tools.NewInteractiveQuestionTool(serviceAsker(c.service.Ask)))
+	}
 	registry.Register(subagent.NewTool(childruntime.New(childConfig), string(a.Session.ID)))
 	fork := childruntime.NewForkRunner(childConfig, childruntime.ForkBinding{ParentSessionID: string(a.Session.ID), ParentRunID: string(a.Run.RunID)}, childruntime.ChildObservation{})
-	executor := slash.NewExecutor(slash.WithWorkDir(c.config.WorkDir), slash.WithForkRunner(fork))
-	registry.Register(skilltool.NewSkillTool(services.skills, executor, func() string { return string(a.Session.ID) }))
+	var managed slash.ManagedShell
+	newSkill := skilltool.NewSkillTool
+	if c.service != nil {
+		managed = r.shell.RunSkillShell
+		newSkill = skilltool.NewServiceSkillTool
+	}
+	executor := slash.NewExecutor(slash.WithWorkDir(c.config.WorkDir), slash.WithForkRunner(fork), slash.WithManagedShell(managed))
+	registry.Register(newSkill(services.skills, executor, func() string { return string(a.Session.ID) }))
 	if err := mcpintegration.Mount(registry, a.Services); err != nil {
 		return nil, err
 	}
@@ -45,8 +58,27 @@ func (c *composition) toolRegistry(ctx context.Context, a vulpineruntime.RunAsse
 	return permission.DecorateRegistry(registry, coordinator), nil
 }
 
+/* approvals keeps the same permission scope for tools and scenario preparation. */
+func (c *composition) approvals(resources *sessionResources) *permission.Coordinator {
+	return permission.NewCoordinator(permission.Config{State: resources.permission, Workspace: c.config.WorkDir, CWD: c.config.WorkDir, Approver: approvalResponder{responder: c.config.PermissionResponder, onceOnly: c.service != nil}})
+}
+
+/* childConfig binds both delegated and forked runs to the parent's storage and policy. */
+func (c *composition) childConfig(config childruntime.Config) childruntime.Config {
+	config.WorkDir = c.config.WorkDir
+	config.HomeDir = c.config.UserHome
+	config.ParentProfile = childruntime.ParentProfile(c.profile)
+	if c.service != nil {
+		config.SessionHome = c.service.StorageDir
+	}
+	return config
+}
+
 /* approvalResponder maps owned public responses into the existing exact-grant permission policy. */
-type approvalResponder struct{ responder agent.PermissionResponder }
+type approvalResponder struct {
+	responder agent.PermissionResponder
+	onceOnly  bool
+}
 
 /* Approve never treats a missing or unsupported response as permission to execute. */
 func (a approvalResponder) Approve(ctx context.Context, request permission.ApprovalRequest) (permission.UserDecision, error) {
@@ -67,6 +99,9 @@ func (a approvalResponder) Approve(ctx context.Context, request permission.Appro
 	case agent.PermissionAllowOnce:
 		return permission.UserDecision{Kind: permission.UserAllowOnce}, nil
 	case agent.PermissionAllowSession:
+		if a.onceOnly {
+			return permission.UserDecision{}, fmt.Errorf("service approval permits a single call only")
+		}
 		return permission.UserDecision{Kind: permission.UserAllowSession}, nil
 	case agent.PermissionDeny:
 		if response.Feedback != "" {

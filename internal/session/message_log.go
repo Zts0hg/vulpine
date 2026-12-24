@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"os"
 	"strings"
 	"sync"
@@ -43,9 +44,32 @@ func (r MessageRecord) HumanContent() string {
 	return r.Message.Content
 }
 
+// SavedToolResults returns the leading assistant request's recorded results
+// in call order, including results without IDs. A later run's first user
+// message is never a result of an interrupted request.
+func SavedToolResults(records []MessageRecord) []MessageRecord {
+	if len(records) == 0 || records[0].Message.Role != schema.RoleAssistant {
+		return nil
+	}
+	request := &records[0]
+	n := 0
+	for _, call := range request.Message.ToolCalls {
+		if n+1 >= len(records) {
+			break
+		}
+		r := &records[n+1]
+		if r.RunID != request.RunID || r.Message.Role != schema.RoleUser || r.Message.ToolCallID != call.ID {
+			break
+		}
+		n++
+	}
+	return records[1 : 1+n]
+}
+
 // MessageLog manages a session's raw model-visible message history.
 type MessageLog struct {
 	path      string
+	source    Source
 	mu        sync.Mutex
 	nextSeq   int64
 	seqLoaded bool
@@ -53,22 +77,38 @@ type MessageLog struct {
 
 // NewMessageLog creates a MessageLog for the provided session.
 func NewMessageLog(s *StoredSession) *MessageLog {
-	return &MessageLog{path: s.MessagesPath()}
+	return &MessageLog{path: s.MessagesPath(), source: s.Source}
 }
 
 /* LoadMessageRecords reads persisted conversation records for a runtime consumer. */
 func (s *FileStore) LoadMessageRecords(storedSession *StoredSession) ([]MessageRecord, error) {
+	if err := storedSession.checkServiceHistory(); err != nil {
+		return nil, err
+	}
 	return NewMessageLog(storedSession).LoadRecords()
 }
 
 /* AppendMessage persists and returns one runtime-authorized model-visible message record. */
 func (s *FileStore) AppendMessage(storedSession *StoredSession, runID RunID, msg schema.Message, displayContent string) (MessageRecord, error) {
-	return NewMessageLog(storedSession).appendMessageRecord(runID, MessageKindNormal, msg, displayContent)
+	if err := storedSession.checkServiceHistory(); err != nil {
+		return MessageRecord{}, err
+	}
+	r, err := NewMessageLog(storedSession).appendMessageRecord(runID, MessageKindNormal, msg, displayContent)
+	if err != nil {
+		return MessageRecord{}, err
+	}
+	return r, storedSession.saveServiceHistory()
 }
 
 /* TruncateMessagesBefore removes the selected record and every later record. */
 func (s *FileStore) TruncateMessagesBefore(storedSession *StoredSession, seq int64) error {
-	return NewMessageLog(storedSession).TruncateBeforeSeq(seq)
+	if err := storedSession.checkServiceHistory(); err != nil {
+		return err
+	}
+	if err := NewMessageLog(storedSession).TruncateBeforeSeq(seq); err != nil {
+		return err
+	}
+	return storedSession.saveServiceHistory()
 }
 
 // Append records a normal model-visible message for a run and returns its
@@ -197,8 +237,14 @@ func (l *MessageLog) LoadRecords() ([]MessageRecord, error) {
 
 	var records []MessageRecord
 	scanner := bufio.NewScanner(f)
-	buf := make([]byte, 0, 64*1024)
-	scanner.Buffer(buf, 10*1024*1024)
+	maxRecordSize := 10 << 20
+	if l.source == SOURCEService {
+		/* Service handoff must read every record the writer accepts, including
+		messages expanded by JSON escaping. The scanner grows on demand. */
+		maxRecordSize = math.MaxInt
+		scanner.Split(scanServiceRecord)
+	}
+	scanner.Buffer(make([]byte, 0, 64<<10), maxRecordSize)
 	for scanner.Scan() {
 		line := scanner.Bytes()
 		if len(line) == 0 {
@@ -214,6 +260,19 @@ func (l *MessageLog) LoadRecords() ([]MessageRecord, error) {
 		return nil, fmt.Errorf("读取消息日志失败: %w", err)
 	}
 	return records, nil
+}
+
+/*
+scanServiceRecord requires the separator written by appendMessageRecord.
+ScanLines alone accepts a complete JSON object at EOF without a newline,
+which would join that object to the next append.
+*/
+func scanServiceRecord(data []byte, atEOF bool) (int, []byte, error) {
+	advance, line, err := bufio.ScanLines(data, atEOF)
+	if atEOF && advance > 0 && data[advance-1] != '\n' {
+		return 0, nil, errors.New("服务消息日志末条记录缺少换行符，请恢复完整日志后重试")
+	}
+	return advance, line, err
 }
 
 // LoadMessages reads model-visible messages in chronological order.
@@ -248,7 +307,8 @@ func (l *MessageLog) LoadMessagesForRun(runID RunID) ([]schema.Message, error) {
 }
 
 func (l *MessageLog) ensureSeqLoaded() error {
-	if l.seqLoaded {
+	/* Service history can be restored between calls on the same handle. */
+	if l.seqLoaded && l.source != SOURCEService {
 		return nil
 	}
 	records, err := l.LoadRecords()

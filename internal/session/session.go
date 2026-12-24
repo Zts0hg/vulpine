@@ -30,6 +30,8 @@ const (
 	SOURCESubagent Source = "subagent"
 	/* SOURCEEmbedded identifies a public in-process host without changing CLI latest-session selection. */
 	SOURCEEmbedded Source = "embedded"
+	/* SOURCEService identifies an installed service's private conversations. */
+	SOURCEService Source = "service"
 )
 
 // ErrNotFound indicates that a requested session could not be found.
@@ -169,6 +171,46 @@ func NewFileStoreWithHome(workDir string, homeDir string) *FileStore {
 	}
 }
 
+/* NewServiceStore keeps a service session outside the ordinary project history. */
+func NewServiceStore(workDir, storage string) *FileStore {
+	store := NewFileStoreWithHome(workDir, storage)
+	store.baseDir = filepath.Join(storage, "sessions")
+	return store
+}
+
+/*
+ServiceID returns the sole durable identity or an empty ID for a new store.
+
+	Unlike a history listing, a failed read must never make a session look new.
+*/
+func (m *FileStore) ServiceID() (ID, error) {
+	entries, err := os.ReadDir(m.baseDir)
+	if errors.Is(err, os.ErrNotExist) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	if len(entries) != 1 || !entries[0].IsDir() {
+		return "", errors.New("service session storage is incomplete or ambiguous")
+	}
+	id := ID(entries[0].Name())
+	stored, err := m.Open(id)
+	if err != nil {
+		return "", err
+	}
+	if stored.ID != id || stored.Source != SOURCEService || stored.WorkDir != m.workDir || stored.RootDir != filepath.Join(m.baseDir, string(id)) {
+		return "", errors.New("service session metadata does not match its worktree")
+	}
+	if info, err := os.Lstat(stored.MessagesPath()); err != nil || !info.Mode().IsRegular() {
+		return "", errors.New("service message history is missing or unavailable")
+	}
+	if err := stored.checkServiceHistory(); err != nil {
+		return "", err
+	}
+	return id, nil
+}
+
 // HomeDir returns the user home directory that owns this file store's .vulpine
 // storage root. Callers that need to place sibling state under the same home
 // (e.g. the persistent memory store) use this to stay aligned with session
@@ -241,6 +283,9 @@ func (m *FileStore) Create(opts CreateOptions) (*StoredSession, error) {
 		return nil, fmt.Errorf("初始化消息日志失败: %w", err)
 	}
 
+	if err := s.saveServiceHistory(); err != nil {
+		return nil, err
+	}
 	return s, nil
 }
 

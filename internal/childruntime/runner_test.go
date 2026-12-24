@@ -2,6 +2,7 @@ package childruntime
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
@@ -13,6 +14,7 @@ import (
 	"github.com/Zts0hg/vulpine/internal/schema"
 	"github.com/Zts0hg/vulpine/internal/session"
 	"github.com/Zts0hg/vulpine/internal/subagent"
+	"github.com/Zts0hg/vulpine/internal/tools"
 )
 
 type captureProvider struct {
@@ -76,6 +78,84 @@ func TestRunnerExecutesThroughRuntimeChildProfile(t *testing.T) {
 	}
 	if child.ParentSessionID != "parent-session" || child.ParentRunID != "parent-run" || child.DelegationID != "tool-call" {
 		t.Fatalf("child lineage = %#v", child)
+	}
+}
+
+type denyingChildApprover struct{ calls int }
+
+/* Approve records any request that reaches human review and denies execution. */
+func (a *denyingChildApprover) Approve(context.Context, permission.ApprovalRequest) (permission.UserDecision, error) {
+	a.calls++
+	return permission.UserDecision{Kind: permission.UserDeny}, nil
+}
+
+/* TestChildBashPolicyBeforeApproval exercises both adapters with a closed supervisor and a denying approver. */
+func TestChildBashPolicyBeforeApproval(t *testing.T) {
+	const service = ParentProfile(vulpineruntime.Service)
+	for _, tc := range []struct {
+		name               string
+		profile            ParentProfile
+		fork, readOnly     bool
+		command, rejection string
+	}{
+		{"delegation", service, false, false, "jobs -x setsid printf denied", "Service Bash rejected"},
+		{"fork", service, true, false, "compgen -C 'setsid printf denied'", "Service Bash rejected"},
+		{"forwarded child", service, false, false, "jobs -x git status", "Supervised Bash rejected"},
+		{"nested child", service, true, false, "compgen -W '$(git status)'", "Supervised Bash rejected"},
+		{"ordinary forwarding", service, true, false, "jobs -x printf ok", ""},
+		{"child restriction", service, true, false, "git status", "Supervised Bash rejected"},
+		{"read only", service, false, true, "printf data > out", "Read-only Bash rejected"},
+		{"foreground", service, false, false, "printf data > out", ""},
+		{"ordinary child", TUIInteractive, true, false, "jobs -x setsid printf denied", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			work := t.TempDir()
+			supervisor := tools.NewBashProcessSupervisor()
+			if err := supervisor.StopAndWait(); err != nil {
+				t.Fatal(err)
+			}
+			args, err := json.Marshal(map[string]string{"command": tc.command})
+			if err != nil {
+				t.Fatal(err)
+			}
+			call := schema.ToolCall{ID: "child-bash", Name: "bash", Arguments: args}
+			var output string
+			model := childModelFunc(func(_ context.Context, messages []schema.Message, _ []schema.ToolDefinition) (*provider.GenerateResponse, error) {
+				for _, message := range messages {
+					if message.ToolCallID == call.ID {
+						output = message.Content
+						return &provider.GenerateResponse{Message: &schema.Message{Role: schema.RoleAssistant, Content: "done"}}, nil
+					}
+				}
+				return &provider.GenerateResponse{Message: &schema.Message{Role: schema.RoleAssistant, ToolCalls: []schema.ToolCall{call}}}, nil
+			})
+			approver := &denyingChildApprover{}
+			config := Config{
+				Provider: model, HomeDir: t.TempDir(), WorkDir: work, ParentProfile: tc.profile,
+				SupervisorFactory: func() *tools.BashProcessSupervisor { return supervisor },
+				Permission:        permission.NewCoordinator(permission.Config{Workspace: work, CWD: work, Approver: approver}),
+			}
+			if tc.fork {
+				fork := NewForkRunner(config, ForkBinding{ParentSessionID: "parent", ParentRunID: "run", ReadOnly: tc.readOnly}, ChildObservation{})
+				_, err = fork.Run(t.Context(), "inspect", "", nil)
+			} else {
+				task := json.RawMessage(`{"task":"inspect","read_only":false}`)
+				if tc.readOnly {
+					task = json.RawMessage(`{"task":"inspect"}`)
+				}
+				_, err = subagent.NewTool(New(config), "parent").Execute(t.Context(), task)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.rejection == "" {
+				if approver.calls != 1 || !strings.Contains(output, "denied by user") {
+					t.Errorf("expected ordinary review, prompts=%d output=%q", approver.calls, output)
+				}
+			} else if approver.calls != 0 || !strings.Contains(output, tc.rejection) {
+				t.Errorf("expected %q before review, prompts=%d output=%q", tc.rejection, approver.calls, output)
+			}
+		})
 	}
 }
 
