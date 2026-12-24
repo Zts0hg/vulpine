@@ -16,6 +16,144 @@ import (
 	"github.com/Zts0hg/vulpine/internal/session"
 )
 
+// TestServiceToolPairProjection checks both compaction inputs across interrupted and completed batches.
+func TestServiceToolPairProjection(t *testing.T) {
+	calls := make([]engine.ToolCall, 12)
+	for i := range calls {
+		calls[i] = engine.ToolCall{ID: fmt.Sprintf("call_%d", i), Name: "read_file"}
+	}
+	calls[0].ID = ""
+	calls[1].ID = "svc_1_0"
+	calls[2].ID = ""
+	for _, saved := range []int{0, 1, 12} {
+		raw := []session.MessageRecord{
+			{Seq: 0, RunID: "a", Message: engine.Message{Role: engine.RoleUser, Content: "first"}},
+			{Seq: 1, RunID: "a", Message: engine.Message{Role: engine.RoleAssistant, ToolCalls: calls}},
+		}
+		for i := range saved {
+			raw = append(raw, session.MessageRecord{Seq: int64(2 + i), RunID: "a", Message: engine.Message{
+				Role: engine.RoleUser, ToolCallID: calls[i].ID, Content: "saved"}})
+		}
+		raw = append(raw, session.MessageRecord{Seq: int64(len(raw)), RunID: "b", Message: engine.Message{Role: engine.RoleUser, Content: "continue"}})
+		stored := cloneMessageRecords(raw)
+		s := &AgentSession{record: session.StoredSession{Source: session.SOURCEService}, contextLoaded: true, contextRecords: raw}
+		snapshot, state, err := s.contextSnapshot()
+		if err != nil {
+			t.Fatal(err)
+		}
+		view := projectStoredContext("system", &s.record, state, snapshot)
+		if len(view) != 16 || view[15].Content != "continue" || view[15].ToolCallID != "" {
+			t.Fatalf("saved=%d lost continuation", saved)
+		}
+		seen := map[string]bool{}
+		for i, call := range view[2].ToolCalls {
+			result := view[3+i]
+			if call.ID == "" || seen[call.ID] || result.ToolCallID != call.ID || (calls[i].ID != "" && call.ID != calls[i].ID) {
+				t.Errorf("saved=%d call %d id=%q result=%q", saved, i, call.ID, result.ToolCallID)
+			}
+			seen[call.ID] = true
+			if i < saved && (snapshot[2+i].Message.ToolCallID != call.ID || result.Content != "saved" || result.IsError) {
+				t.Errorf("saved result %d lost", i)
+			}
+			if i >= saved && (!result.IsError || !result.Untrusted) {
+				t.Errorf("missing result %d looks successful", i)
+			}
+		}
+		again, _, err := s.contextSnapshot()
+		if err != nil || !reflect.DeepEqual(again, snapshot) || !reflect.DeepEqual(raw, stored) {
+			t.Fatalf("projection changed history or IDs: %v", err)
+		}
+		s.record.Source = session.SOURCECLI
+		ordinary, _, err := s.contextSnapshot()
+		if err != nil || !reflect.DeepEqual(ordinary, stored) {
+			t.Fatalf("ordinary session changed: %v", err)
+		}
+	}
+}
+
+// TestServiceMixedToolResults correlates ordered tool outputs without consuming a later prompt.
+func TestServiceMixedToolResults(t *testing.T) {
+	stored := &session.StoredSession{Source: session.SOURCEService}
+	calls := []engine.ToolCall{{Name: "read_file"}, {ID: "q", Name: "ask_user_question"}, {Name: "read_file"}}
+	batch := []session.MessageRecord{
+		{Seq: 0, RunID: "one", Message: engine.Message{Role: engine.RoleAssistant, ToolCalls: calls}},
+		{Seq: 1, RunID: "one", Message: engine.Message{Role: engine.RoleUser, Content: "read"}},
+		{Seq: 2, RunID: "one", Message: engine.Message{Role: engine.RoleUser, ToolCallID: "q", Content: "answer"}},
+		{Seq: 3, RunID: "one", Message: engine.Message{Role: engine.RoleUser, Content: ""}},
+	}
+	for saved := 0; saved <= len(calls); saved++ {
+		records := append(cloneMessageRecords(batch[:1+saved]), session.MessageRecord{
+			Seq: int64(1 + saved), RunID: "two", Message: engine.Message{Role: engine.RoleUser, Content: "next"}})
+		got := projectStoredContext("sys", stored, nil, records)
+		if len(got) != 6 || got[5].Content != "next" || got[5].Untrusted {
+			t.Errorf("saved=%d: wrong batch or lost next prompt: %+v", saved, got)
+			continue
+		}
+		for i, call := range calls {
+			result := got[2+i]
+			if result.ToolCallID != call.ID || (i < saved && (result.Content != batch[1+i].Message.Content || result.IsError)) ||
+				(i >= saved && (!result.IsError || !result.Untrusted)) {
+				t.Errorf("saved=%d: result %d: %+v", saved, i, result)
+			}
+		}
+	}
+}
+
+// TestServiceInterruptedBatch keeps saved outcomes and closes only unanswered calls in model input.
+func TestServiceInterruptedBatch(t *testing.T) {
+	records := []session.MessageRecord{
+		{Seq: 0, Message: engine.Message{Role: engine.RoleUser, Content: "earlier"}},
+		{Seq: 1, Message: engine.Message{Role: engine.RoleAssistant, ToolCalls: []engine.ToolCall{{ID: "first"}, {ID: "second"}}}},
+		{Seq: 2, Message: engine.Message{Role: engine.RoleUser, ToolCallID: "first", Content: "done"}},
+		{Seq: 3, Message: engine.Message{Role: engine.RoleUser, Content: "continue"}},
+		{Seq: 4, Message: engine.Message{Role: engine.RoleAssistant, ToolCalls: []engine.ToolCall{{ID: "second"}}}},
+		{Seq: 5, Message: engine.Message{Role: engine.RoleUser, ToolCallID: "second", Content: "denied", IsError: true}},
+	}
+	original := cloneMessageRecords(records)
+	state := &session.CompactState{Summary: "summary", CoveredUntilSeq: 0}
+	stored := &session.StoredSession{Source: session.SOURCEService}
+	for range 2 {
+		got := projectStoredContext("system", stored, state, records)
+		if len(got) != 8 || got[3].Content != "done" || got[4].ToolCallID != "second" || !got[4].IsError || !got[4].Untrusted ||
+			got[5].Content != "continue" || got[7].Content != "denied" || !got[7].IsError {
+			t.Fatalf("wrong projected results: %+v", got)
+		}
+	}
+	if !reflect.DeepEqual(original, records) {
+		t.Fatal("changed durable history")
+	}
+	state.CoveredUntilSeq = 2
+	if got := projectStoredContext("system", stored, state, records); len(got) != 5 || got[2].Content != "continue" {
+		t.Fatalf("resurrected covered tools: %+v", got)
+	}
+	stored.Source = session.SOURCECLI
+	if got := projectStoredContext("system", stored, nil, records); len(got) != 7 || got[4].Content != "continue" {
+		t.Fatalf("ordinary projection changed: %+v", got)
+	}
+}
+
+/* TestSamePersistedValueCompactState checks JSON string replacement without losing sequence precision. */
+func TestSamePersistedValueCompactState(t *testing.T) {
+	saved := &session.CompactState{Summary: "中\ufffd\ufffd", CoveredUntilSeq: 1 << 53}
+	live := *saved
+	if !samePersistedValue(saved, &live) {
+		t.Fatal("identical compact states differ")
+	}
+	live.Summary = "中\xe4\xb8"
+	if !samePersistedValue(saved, &live) {
+		t.Error("summary differs after JSON replaced the incomplete character")
+	}
+	live.CoveredUntilSeq++
+	if samePersistedValue(saved, &live) {
+		t.Error("changed sequence number accepted")
+	}
+	live = *saved
+	live.Summary = `中\ufffd\ufffd`
+	if samePersistedValue(saved, &live) {
+		t.Error("literal backslash escapes mistaken for replacement characters")
+	}
+}
+
 func TestRuntimeHarnessCreatesAndOpensProfileBoundSessions(t *testing.T) {
 	store := newLifecycleStore()
 	harness, err := NewRuntimeHarness(store)

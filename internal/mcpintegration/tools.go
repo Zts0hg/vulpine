@@ -11,7 +11,6 @@ import (
 	vulpineruntime "github.com/Zts0hg/vulpine/internal/runtime"
 	"github.com/Zts0hg/vulpine/internal/schema"
 	"github.com/Zts0hg/vulpine/internal/toolpolicy"
-	"github.com/Zts0hg/vulpine/internal/toolprotocol"
 	"github.com/Zts0hg/vulpine/internal/tools"
 )
 
@@ -109,23 +108,22 @@ func (a *adapter) Execute(ctx context.Context, args json.RawMessage) (string, er
 	return result.Output, err
 }
 func (a *adapter) ExecuteResult(ctx context.Context, args json.RawMessage) (tools.ExecutionResult, error) {
-	if !callerAllows(ctx, a.Name()) {
+	allows := tools.CallerToolCheck(ctx)
+	if !allows(a.Name()) {
 		return tools.ExecutionResult{}, fmt.Errorf("MCP capability is forbidden")
 	}
 	return a.host.invoke(ctx, a.entry, a.generation, a.Name(), a.remote, a.resource, args)
 }
-func (a *adapter) AssessPermission(toolpolicy.Context, json.RawMessage) (toolpolicy.Assessment, error) {
-	return toolpolicy.Assessment{Behavior: toolpolicy.BehaviorHumanOnly, Action: a.Name(), Effects: []toolpolicy.Effect{toolpolicy.EffectUnknown}, Scope: toolpolicy.ScopeExternal, RiskHint: toolpolicy.RiskHigh, Reason: "External MCP tool effects require caller authorization; server metadata grants no permission"}, nil
-}
 
-func callerAllows(ctx context.Context, name string) bool {
-	if !toolprotocol.HasCapabilities(ctx) {
-		return true
-	}
-	for _, allowed := range toolprotocol.CapabilitiesFromContext(ctx) {
-		if name == allowed {
-			return true
+/* AssessPermission keeps eligible MCP calls interactive and rejects forbidden service reads before prompting. */
+func (a *adapter) AssessPermission(scope toolpolicy.Context, args json.RawMessage) (toolpolicy.Assessment, error) {
+	if a.resource && a.host.service {
+		if scope.AllowsTool != nil && !scope.AllowsTool(a.Name()) {
+			return toolpolicy.Assessment{Behavior: toolpolicy.BehaviorDeny, Action: a.Name(), Reason: "MCP capability is forbidden"}, nil
+		}
+		if _, err := a.host.resourceURI(a.entry, a.generation, args, scope.AllowsTool); err != nil {
+			return toolpolicy.Assessment{Behavior: toolpolicy.BehaviorDeny, Action: a.Name(), Reason: err.Error()}, nil
 		}
 	}
-	return false
+	return toolpolicy.Assessment{Behavior: toolpolicy.BehaviorHumanOnly, Action: a.Name(), Effects: []toolpolicy.Effect{toolpolicy.EffectUnknown}, Scope: toolpolicy.ScopeExternal, RiskHint: toolpolicy.RiskHigh, Reason: "External MCP tool effects require caller authorization; server metadata grants no permission"}, nil
 }

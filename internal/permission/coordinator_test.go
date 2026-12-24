@@ -4,12 +4,166 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 
+	"github.com/Zts0hg/vulpine/internal/privatefile"
 	"github.com/Zts0hg/vulpine/internal/schema"
+	"github.com/Zts0hg/vulpine/internal/slash"
+	"github.com/Zts0hg/vulpine/internal/slash/skilltool"
 	"github.com/Zts0hg/vulpine/internal/toolpolicy"
 	"github.com/Zts0hg/vulpine/internal/tools"
 )
+
+/* TestPrivateFileCeilingsPrecedeApproval exercises the host-selected home and the tool's own working directory. */
+func TestPrivateFileCeilingsPrecedeApproval(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv("HOME", t.TempDir())
+	home, work := filepath.Join(root, "home"), filepath.Join(root, "work")
+	store := filepath.Join(home, ".vulpine", "credentials", "keys.json")
+	for _, dir := range []string{work, filepath.Dir(store)} {
+		if err := os.MkdirAll(dir, 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(store, []byte("fixture"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Link(store, filepath.Join(work, "alias")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Dir(store), filepath.Join(work, "linked")); err != nil {
+		t.Fatal(err)
+	}
+
+	base := tools.NewRegistry()
+	base.Register(tools.NewReadFileTool(work).WithUserHome(home))
+	base.Register(tools.NewWriteFileTool(work).WithUserHome(home))
+	base.Register(tools.NewEditFileTool(work).WithUserHome(home))
+	coordinatorDir := t.TempDir()
+	for _, name := range []string{"read_file", "write_file", "edit_file"} {
+		for _, path := range []string{"../home/.vulpine/credentials/keys.json", ".vulpine/chatgpt/new", "alias", "linked/new", "../ordinary"} {
+			t.Run(name+"/"+path, func(t *testing.T) {
+				approver := &fakeApprover{decision: UserDecision{Kind: UserDeny}}
+				coordinator := NewCoordinator(Config{Workspace: work, CWD: coordinatorDir, Approver: approver})
+				registry := DecorateRegistry(base, coordinator.WithSource(SourceSubagent))
+				call := toolCall(name, map[string]string{"path": path, "content": "change", "old_string": "fixture", "new_string": "change"})
+				got := registry.Execute(t.Context(), call)
+				if path == "../ordinary" {
+					if approver.calls != 1 || !got.IsError || !strings.Contains(got.Output, "denied by user") {
+						t.Errorf("external file calls=%d result=%+v", approver.calls, got)
+					}
+					return
+				}
+				if approver.calls != 0 || !got.IsError || !strings.Contains(got.Output, "tool capability denied: "+privatefile.ErrPrivate.Error()) {
+					t.Errorf("private file calls=%d result=%+v", approver.calls, got)
+				}
+				if direct := base.Execute(t.Context(), call); !direct.IsError || !strings.Contains(direct.Output, privatefile.ErrPrivate.Error()) {
+					t.Errorf("direct execution result=%+v", direct)
+				}
+			})
+		}
+	}
+}
+
+/* TestBashCeilingsPrecedeApproval checks the same authorization boundary for service and child tools. */
+func TestBashCeilingsPrecedeApproval(t *testing.T) {
+	work := t.TempDir()
+	supervisor := tools.NewBashProcessSupervisor()
+	defer supervisor.StopAndWait()
+	managed := tools.NewManagedBashTool(work, supervisor)
+	child := tools.NewSupervisedBashTool(work, supervisor)
+	readOnly := tools.NewReadOnlyBashTool(work)
+	for _, tc := range []struct {
+		tool               *tools.BashTool
+		command, rejection string
+	}{
+		{managed, "printf denied &", "Service Bash rejected"},
+		{managed, "sh -c 'printf denied &'", "Service Bash rejected"},
+		{managed, "bash -o pipefail -c 'printf denied &'", "Service Bash rejected"},
+		{managed, "env /usr/bin/timeout 1 printf denied", "Service Bash rejected"},
+		{managed, "nohup printf denied", "Service Bash rejected"},
+		{managed, "echo '", "Service Bash rejected"},
+		{child, "printf denied &", "Supervised Bash rejected"},
+		{child, "bash -c 'printf denied'", "Supervised Bash rejected"},
+		{child, "bash -o pipefail -c 'printf denied &'", "Supervised Bash rejected"},
+		{child, "gtimeout 1 printf denied", "Supervised Bash rejected"},
+		{readOnly, "touch denied", "Read-only Bash rejected"},
+		{readOnly, "echo '", "Read-only Bash rejected"},
+		{managed, "printf foreground > result", ""},
+		{managed, "bash -o pipefail -c 'go test ./...'", ""},
+		{child, "printf foreground > result", ""},
+		{tools.NewBashTool(work), "printf still-reviewable &", ""},
+		{tools.NewBashTool(work), "timeout 1 printf foreground", ""},
+	} {
+		t.Run(tc.command, func(t *testing.T) {
+			approver := &fakeApprover{decision: UserDecision{Kind: UserDeny}}
+			base := tools.NewRegistry()
+			base.Register(tc.tool)
+			registry := DecorateRegistry(base, NewCoordinator(Config{Approver: approver, Workspace: work, CWD: work}))
+			call := toolCall("bash", map[string]string{"command": tc.command})
+			got := registry.Execute(t.Context(), call)
+			if !got.IsError || got.ToolCallID != call.ID {
+				t.Fatalf("unexpected result %+v", got)
+			}
+			if tc.rejection == "" {
+				if approver.calls != 1 || !strings.Contains(got.Output, "denied by user") {
+					t.Errorf("ordinary review calls=%d result=%+v", approver.calls, got)
+				}
+				return
+			}
+			if approver.calls != 0 || !strings.Contains(got.Output, tc.rejection) {
+				t.Errorf("hard rejection prompted %d times, result=%+v", approver.calls, got)
+			}
+			if direct := base.Execute(t.Context(), call); !direct.IsError || !strings.Contains(direct.Output, tc.rejection) {
+				t.Errorf("execution did not enforce the ceiling: %+v", direct)
+			}
+		})
+	}
+}
+
+/* TestManagedSkillShellCeilings rejects the plan before review and checks direct execution with a closed supervisor. */
+func TestManagedSkillShellCeilings(t *testing.T) {
+	work := t.TempDir()
+	scope := toolpolicy.Context{Workspace: work, CWD: work}
+	supervisor := tools.NewBashProcessSupervisor()
+	if err := supervisor.StopAndWait(); err != nil {
+		t.Fatal(err)
+	}
+	for _, command := range []string{"timeout 1 printf denied", "env /opt/bin/gtimeout 1 printf denied", "bash -o pipefail -c 'printf denied &'"} {
+		plan := slash.ExecutionPlan{ManagedShell: true, Commands: []string{"printf before", command}}
+		assessment, err := skilltool.AssessPreparedPlan(scope, "skill probe", "probe", plan, true)
+		if err != nil || assessment.Behavior != toolpolicy.BehaviorDeny {
+			t.Errorf("%q assessment=%+v err=%v", command, assessment, err)
+		}
+		if err := supervisor.RunSkillShell(t.Context(), work, command, nil); err == nil || !strings.Contains(err.Error(), "Service skill rejected") {
+			t.Errorf("%q direct skill error=%v", command, err)
+		}
+	}
+}
+
+/* TestBashCeilingOverridesGrants exercises modes that could bypass a prompt. */
+func TestBashCeilingOverridesGrants(t *testing.T) {
+	work := t.TempDir()
+	call := toolCall("bash", map[string]string{"command": "printf denied &"})
+	assessment, err := tools.NewSupervisedBashTool(work, nil).AssessPermission(toolpolicy.Context{Workspace: work, CWD: work}, call.Arguments)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, mode := range []Mode{ModeAsk, ModeApprove, ModeFullAccess} {
+		state := NewState(mode, true)
+		if mode == ModeAsk {
+			state.AddGrant(GrantForRequest(Classify(work, work, SourceMain, call).Request))
+		}
+		reviewer := &capturingReviewer{result: ReviewResult{Decision: ReviewApprove}}
+		coordinator := NewCoordinator(Config{State: state, Workspace: work, CWD: work, Reviewer: reviewer})
+		if err := coordinator.Authorize(t.Context(), call, assessment); err == nil || reviewer.calls != 0 || !strings.Contains(err.Error(), "Supervised Bash rejected") {
+			t.Errorf("%s reviewer calls=%d err=%v", mode, reviewer.calls, err)
+		}
+	}
+}
 
 func TestCoordinatorRoutesAskModeToUserAndStoresSessionGrant(t *testing.T) {
 	state := NewState(ModeAsk, false)

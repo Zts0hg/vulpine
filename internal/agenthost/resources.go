@@ -37,6 +37,7 @@ type runResourcesKey struct{}
 
 /* runResources binds the actual provider, compactor and journals to one immutable model selection. */
 type runResources struct {
+	shell     *tools.BashProcessSupervisor
 	once      sync.Once
 	err       error
 	model     llmconfig.ResolvedConfig
@@ -98,7 +99,12 @@ func (c *composition) dependencies() vulpineruntime.HarnessDependencies {
 			if err != nil {
 				return nil, err
 			}
-			return r.journal.WrapModel(modelinvoke.New(r.provider, modelinvoke.Config{ResolveImage: media.NewStore(a.Session.RootDir).Resolve, OnSuccess: r.compactor.ResetCircuitBreaker, Streaming: true})), nil
+			return r.journal.WrapModel(modelinvoke.New(r.provider, modelinvoke.Config{
+				ResolveImage:             media.NewStore(a.Session.RootDir).Resolve,
+				OnSuccess:                r.compactor.ResetCircuitBreaker,
+				Streaming:                true,
+				AssignMissingToolCallIDs: c.service != nil,
+			})), nil
 		},
 		NewTools: func(ctx context.Context, a vulpineruntime.RunAssembly) (engine.ToolExecutor, error) {
 			r, err := prepareResources(ctx, a)
@@ -144,9 +150,12 @@ func (c *composition) dependencies() vulpineruntime.HarnessDependencies {
 			if !ok {
 				return nil, nil, fmt.Errorf("embedded session resources are unavailable")
 			}
-			collector := vulpineruntime.NewPromptCollector(c.config.WorkDir).WithInteractiveAsk(false).WithToolCapabilities(a.AllowedTools).WithSkillList(func() string {
+			collector := vulpineruntime.NewPromptCollector(c.config.WorkDir).WithInteractiveAsk(c.service != nil && c.service.Ask != nil).WithToolCapabilities(a.AllowedTools).WithSkillList(func() string {
 				return skilltool.FormatSkillsWithinBudget(services.skills.ModelInvocable(), r.compactor.ContextWindow())
 			})
+			if c.service != nil {
+				collector = collector.WithoutFileSkillDiscovery()
+			}
 			memoryPath := memory.NewSessionStore(c.config.WorkDir, a.Session.RootDir).WorkingMemoryPath()
 			if slices.Contains(a.AllowedTools, "write_file") || slices.Contains(a.AllowedTools, "edit_file") {
 				collector = collector.WithMemory(memoryPath)

@@ -34,6 +34,8 @@ type Config struct {
 	Command []string
 	/* Initialization binds identity, expected registrations and candidate mode. */
 	Initialization extension.Initialization
+	/* ToolCancelWait bounds the wait for local tool cleanup after cancellation. */
+	ToolCancelWait time.Duration
 }
 
 /* Worker owns protocol, process tree and all terminal cleanup evidence. */
@@ -43,6 +45,7 @@ type Worker struct {
 	cmd         *exec.Cmd
 	packageName string
 	probe       bool
+	cancelWait  time.Duration
 	mu          sync.Mutex
 	failure     error
 	waitErr     error
@@ -96,6 +99,7 @@ func Start(ctx context.Context, config Config, callbacks extension.HostCallbacks
 	}
 	w := &Worker{tree: tree, cmd: cmd, packageName: config.Initialization.Package, probe: config.Initialization.Probe, waitDone: make(chan struct{}), closing: make(chan struct{}), done: make(chan struct{}), stderr: stderr}
 	w.callbacks = callbacks
+	w.cancelWait = config.ToolCancelWait
 	w.invocations = map[string]*invocationBinding{}
 	w.client = extension.NewClient(context.Background(), output, input, extension.HostCallbacks{RunStage: w.runStage, Progress: w.progress})
 	go func() { err := cmd.Wait(); w.mu.Lock(); w.waitErr = err; w.mu.Unlock(); close(w.waitDone) }()
@@ -176,9 +180,21 @@ func (w *Worker) Execute(ctx context.Context, execution extension.Execution) (ag
 		return agent.ToolResult{}, w.unavailable(fmt.Errorf("candidate mode forbids execution"))
 	}
 	if err := w.available(); err != nil {
+		if w.cancelWait > 0 {
+			w.recordFailure(w.client.Err())
+			err = errors.Join(err, w.Close())
+		}
 		return agent.ToolResult{}, err
 	}
-	return w.client.Execute(ctx, execution)
+	if w.cancelWait <= 0 {
+		return w.client.Execute(ctx, execution)
+	}
+	result, err := w.client.ExecuteAndWait(ctx, execution, w.cancelWait)
+	if cause := w.client.Err(); cause != nil {
+		w.recordFailure(cause)
+		err = errors.Join(err, w.Close())
+	}
+	return result, err
 }
 
 /* available rejects failed/closed startup instances without hidden restart. */

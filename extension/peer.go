@@ -257,7 +257,12 @@ func (p *peer) call(ctx context.Context, method string, params any) (frame, erro
 }
 
 /* callWithCancellation propagates cancellation using the identity actually sent on the wire. */
-func (p *peer) callWithCancellation(ctx context.Context, method string, params any, cancelled func(string) error) (result frame, resultErr error) {
+func (p *peer) callWithCancellation(ctx context.Context, method string, params any, cancelled func(string) error) (frame, error) {
+	return p.callWithGrace(ctx, method, params, cancelled, 0)
+}
+
+/* callWithGrace keeps a cancelled request correlated while its owner waits for cleanup. */
+func (p *peer) callWithGrace(ctx context.Context, method string, params any, cancelled func(string) error, grace time.Duration) (frame, error) {
 	if err := ctx.Err(); err != nil {
 		return frame{}, err
 	}
@@ -281,19 +286,37 @@ func (p *peer) callWithCancellation(ctx context.Context, method string, params a
 	err = p.writeLocked(frame{ID: id, Method: method, Params: raw})
 	p.writeMu.Unlock()
 	stopWrite()
-	defer func() {
-		if ctx.Err() != nil && cancelled != nil {
-			resultErr = errors.Join(resultErr, ctx.Err(), cancelled(id))
-		}
-	}()
+	var result frame
+	var resultErr error
 	if err != nil {
 		p.mu.Lock()
 		delete(p.pending, id)
 		p.mu.Unlock()
-		return frame{}, errors.Join(err, ctx.Err())
+		resultErr = errors.Join(err, ctx.Err())
+	} else {
+		result, resultErr = p.awaitResponse(ctx, response)
 	}
-	if err := ctx.Err(); err != nil {
+	if ctx.Err() != nil && cancelled != nil {
+		resultErr = errors.Join(resultErr, ctx.Err(), cancelled(id))
+		if grace > 0 && err == nil && result.ID == "" {
+			cleanup, stop := context.WithTimeout(context.Background(), grace)
+			defer stop()
+			reply, waitErr := p.awaitResponse(cleanup, response)
+			if reply.ID == "" {
+				p.stop(fmt.Errorf("worker did not finish cancelled %s: %w", method, waitErr))
+			}
+			result, resultErr = reply, errors.Join(resultErr, waitErr)
+		}
+	}
+	if result.ID == "" && err == nil {
 		p.retire(id)
+	}
+	return result, resultErr
+}
+
+/* awaitResponse returns a correlated reply even when it reports a handler error. */
+func (p *peer) awaitResponse(ctx context.Context, response <-chan frame) (frame, error) {
+	if err := ctx.Err(); err != nil {
 		return frame{}, err
 	}
 	select {
@@ -303,7 +326,6 @@ func (p *peer) callWithCancellation(ctx context.Context, method string, params a
 		}
 		return f, nil
 	case <-ctx.Done():
-		p.retire(id)
 		return frame{}, ctx.Err()
 	case <-p.done:
 		return frame{}, p.failure()

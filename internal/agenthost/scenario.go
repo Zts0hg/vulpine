@@ -13,19 +13,20 @@ import (
 	vulpineruntime "github.com/Zts0hg/vulpine/internal/runtime"
 	"github.com/Zts0hg/vulpine/internal/scenarioexec"
 	"github.com/Zts0hg/vulpine/internal/schema"
+	"github.com/Zts0hg/vulpine/internal/slash"
 	"github.com/Zts0hg/vulpine/internal/slash/skilltool"
 	"github.com/Zts0hg/vulpine/internal/toolpolicy"
 	"github.com/Zts0hg/vulpine/internal/tools"
 )
 
 /* dispatcher binds one shared scenario engine to the caller's existing runtime session. */
-func (s *embeddedSession) dispatcher() *scenarioexec.Dispatcher {
+func (s *embeddedSession) dispatcher(shell slash.ManagedShell) *scenarioexec.Dispatcher {
 	c := s.host.composition
 	defaults := cloneOptions(s.defaults)
 	defaults.MaxTurns = nil
 	defaults.Timeout = nil
 	return scenarioexec.New(c.resolveEntry, scenarioexec.Binding{
-		Router: c.router, SessionID: s.Info().ID, WorkDir: c.config.WorkDir, Options: defaults,
+		Router: c.router, SessionID: s.Info().ID, WorkDir: c.config.WorkDir, Options: defaults, ManagedShell: shell,
 		ResolveOptions: s.resolveScenarioOptions,
 		ValidateOptions: func(ctx context.Context, options agent.RunOptions) error {
 			_, _, err := c.resolveOptions(options)
@@ -65,7 +66,7 @@ func (s *embeddedSession) resolveScenarioOptions(ctx context.Context, options ag
 	if err != nil {
 		return agent.RunOptions{}, err
 	}
-	profile, err := vulpineruntime.ResolveProfile(vulpineruntime.Embedded)
+	profile, err := vulpineruntime.ResolveProfile(c.profile)
 	if err != nil {
 		return agent.RunOptions{}, err
 	}
@@ -80,7 +81,9 @@ func (s *embeddedSession) resolveScenarioOptions(ctx context.Context, options ag
 	}
 	options.Effort = snapshot.Effort
 	options.MaxTurns = &snapshot.MaxTurns
-	options.Timeout = &snapshot.TaskTimeout
+	if snapshot.TaskTimeout > 0 {
+		options.Timeout = &snapshot.TaskTimeout
+	}
 	options.AllowedTools = resolved.AllowedTools()
 	return options, nil
 }
@@ -91,8 +94,7 @@ func (s *embeddedSession) coordinator() (*permission.Coordinator, error) {
 	if !ok {
 		return nil, fmt.Errorf("session services are unavailable")
 	}
-	c := s.host.composition
-	return permission.NewCoordinator(permission.Config{State: resources.permission, Workspace: c.config.WorkDir, CWD: c.config.WorkDir, Approver: approvalResponder{responder: c.config.PermissionResponder}}), nil
+	return s.host.composition.approvals(resources), nil
 }
 
 /* authorizeSkill reuses the exact prepared-plan assessment before shell, hooks or child effects. */
@@ -132,7 +134,11 @@ func (s *embeddedSession) fork(ctx context.Context, request scenarioexec.ForkReq
 	if err != nil {
 		return scenarioexec.ForkResult{}, err
 	}
-	maxTurns := 20
+	profile, err := vulpineruntime.ResolveProfile(c.profile)
+	if err != nil {
+		return scenarioexec.ForkResult{}, err
+	}
+	maxTurns := profile.Snapshot().DefaultMaxTurns
 	if spec.MaxTurns != nil {
 		maxTurns = *spec.MaxTurns
 	}
@@ -141,7 +147,8 @@ func (s *embeddedSession) fork(ctx context.Context, request scenarioexec.ForkReq
 		result.Executed = internal.RunID != ""
 		result.Run, _ = mapRunResult(internal.Runtime, outer)
 	}}
-	runner := childruntime.NewForkRunner(childruntime.Config{Provider: p, WorkDir: c.config.WorkDir, HomeDir: c.config.UserHome, ParentProfile: childruntime.ParentProfile(vulpineruntime.Embedded), ProviderProtocol: model.Protocol, Model: model.Model, Effort: spec.Effort, Services: s.core.Services(), ParentTools: spec.AllowedTools, Permission: coordinator, MaxTurns: maxTurns}, childruntime.ForkBinding{ParentSessionID: s.Info().ID, DelegationID: request.InvocationID}, observation)
+	child := c.childConfig(childruntime.Config{Provider: p, ProviderProtocol: model.Protocol, Model: model.Model, Effort: spec.Effort, Services: s.core.Services(), ParentTools: spec.AllowedTools, Permission: coordinator, MaxTurns: maxTurns})
+	runner := childruntime.NewForkRunner(child, childruntime.ForkBinding{ParentSessionID: s.Info().ID, DelegationID: request.InvocationID}, observation)
 	ctx = packageloader.WithInvocation(ctx, request.InvocationID)
 	result.Report, err = runner.Run(ctx, request.Prompt, request.AgentType, spec.AllowedTools)
 	return result, err

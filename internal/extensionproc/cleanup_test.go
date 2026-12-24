@@ -75,6 +75,29 @@ func TestWorkerCleanupFailureRetainsTypedEvidence(t *testing.T) {
 	}
 }
 
+/* TestServiceToolJoinsLostConnection waits for the process owner even if the peer failed just before dispatch. */
+func TestServiceToolJoinsLostConnection(t *testing.T) {
+	left, right := net.Pipe()
+	defer right.Close()
+	marker := errors.New("injected reap failure")
+	w := &Worker{
+		client: extension.NewClient(t.Context(), left, left, extension.HostCallbacks{}),
+		tree:   failingTree{failure: marker}, cancelWait: CleanupTimeout,
+		waitDone: make(chan struct{}), closing: make(chan struct{}), done: make(chan struct{}),
+	}
+	close(w.waitDone)
+	defer w.Close()
+	w.client.Close()
+	_, err := w.Execute(t.Context(), extension.Execution{})
+	var cleanup *CleanupError
+	if !errors.As(err, &cleanup) || !errors.Is(err, marker) || !errors.Is(w.Err(), marker) {
+		t.Fatalf("lost incomplete cleanup: %v", err)
+	}
+	if !errors.Is(w.Err(), w.client.Err()) {
+		t.Fatalf("lost protocol failure: %v", w.Err())
+	}
+}
+
 /* TestWorkerRemainsUnavailableAfterUnexpectedExit rejects later calls without restart. */
 func TestWorkerRemainsUnavailableAfterUnexpectedExit(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 7*time.Second)

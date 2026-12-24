@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/Zts0hg/vulpine/agent"
@@ -17,6 +18,46 @@ import (
 
 /* resolveConfig freezes explicit configuration without consulting provider environment or settings. */
 func resolveConfig(config agent.Config) (agent.Config, map[string]llmconfig.ResolvedConfig, error) {
+	return resolveHostConfig(config, nil)
+}
+
+/*
+ValidateServiceModel checks the resolved local selection without transport
+effects or converting a stored key to a direct credential.
+*/
+func ValidateServiceModel(home string, model llmconfig.ResolvedConfig) error {
+	if model.Protocol == llmconfig.ProtocolResponses || model.Auth == llmconfig.AuthChatGPT || model.ChatGPTAccount != "" {
+		if model.UserHome != home || home == "" {
+			return fmt.Errorf("ChatGPT requires the configured local user home")
+		}
+		return model.ValidatePlan()
+	}
+	if model.Protocol != llmconfig.ProtocolOpenAI && model.Protocol != llmconfig.ProtocolClaude || strings.TrimSpace(model.Model) == "" {
+		return fmt.Errorf("a supported protocol and model are required")
+	}
+	if model.Auth != llmconfig.AuthNone && (model.Auth != llmconfig.AuthAPIKey || model.APIKey == "") {
+		return fmt.Errorf("model authentication is unavailable")
+	}
+	if model.ImageInput != "" && model.ImageInput != "enabled" && model.ImageInput != "disabled" && model.ImageInput != "auto" {
+		return fmt.Errorf("invalid model image_input")
+	}
+	endpoint, err := url.Parse(model.BaseURL)
+	if err != nil || endpoint.Hostname() == "" || endpoint.User != nil || (endpoint.Scheme != "http" && endpoint.Scheme != "https") || strings.HasSuffix(endpoint.Host, ":") {
+		return fmt.Errorf("model requires an HTTP(S) base URL without user credentials")
+	}
+	if port := endpoint.Port(); port != "" {
+		if n, err := strconv.ParseUint(port, 10, 16); err != nil || n == 0 {
+			return fmt.Errorf("invalid model endpoint port")
+		}
+	}
+	return nil
+}
+
+/*
+resolveHostConfig validates shared paths and tools before binding either an
+existing resolved local provider or the public host's explicit definitions.
+*/
+func resolveHostConfig(config agent.Config, service *ServiceOptions) (agent.Config, map[string]llmconfig.ResolvedConfig, error) {
 	var err error
 	if config.WorkDir == "" {
 		return config, nil, fmt.Errorf("working directory is required")
@@ -53,6 +94,16 @@ func resolveConfig(config agent.Config) (agent.Config, map[string]llmconfig.Reso
 	config.Tools = slices.Clone(config.Tools)
 	for i := range config.Tools {
 		config.Tools[i].Definition.InputSchema = slices.Clone(config.Tools[i].Definition.InputSchema)
+	}
+	if service != nil && service.ResolvedModel != nil {
+		selected := *service.ResolvedModel
+		if err := ValidateServiceModel(config.UserHome, selected); err != nil {
+			return config, nil, err
+		}
+		if len(config.Models) > 0 || config.DefaultModel == "" {
+			return config, nil, fmt.Errorf("resolved service model requires a single selection ID")
+		}
+		return config, map[string]llmconfig.ResolvedConfig{config.DefaultModel: selected}, nil
 	}
 	models := make(map[string]llmconfig.ResolvedConfig, len(config.Models))
 	for _, model := range config.Models {
@@ -103,7 +154,7 @@ func (c *composition) resolveOptions(options agent.RunOptions) (llmconfig.Resolv
 		return model, vulpineruntime.RunSpec{}, err
 	}
 	spec := vulpineruntime.RunSpec{ProviderProtocol: model.Protocol, Model: model.Model, Effort: reasoning, WorkDir: c.config.WorkDir, AllowedTools: intersectTools(c.config.AllowedTools, options.AllowedTools), MaxTurns: options.MaxTurns, TaskTimeout: options.Timeout}
-	profile, err := vulpineruntime.ResolveProfile(vulpineruntime.Embedded)
+	profile, err := vulpineruntime.ResolveProfile(c.profile)
 	if err != nil {
 		return model, spec, err
 	}

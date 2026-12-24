@@ -558,6 +558,12 @@ func violationSet(edges []importEdge) map[string]struct{} {
 }
 
 func violationReason(edge importEdge) string {
+	if edge.From == "internal/service" && edge.To != "internal/processtree" {
+		return "the service coordinator may only depend on platform process-tree containment"
+	}
+	if edge.To == "internal/service" && edge.From != "cmd/vulpine" {
+		return "only the Vulpine composition root can bind a service coordinator"
+	}
 	if hasPackagePrefix(edge.To, "internal/tuipreview") && edge.From != "cmd/tui-preview" {
 		return "only the preview command may import the developer controller"
 	}

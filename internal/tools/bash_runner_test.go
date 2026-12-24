@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/Zts0hg/vulpine/internal/toolpolicy"
 )
 
 type fixedBashCommandRunner struct {
@@ -14,6 +16,43 @@ type fixedBashCommandRunner struct {
 
 func (r fixedBashCommandRunner) Run(context.Context, string, string, time.Duration) BashCommandResult {
 	return r.result
+}
+
+/* TestServiceChildBashChecksBothPolicies keeps execution subject to both restrictions even without permission middleware. */
+func TestServiceChildBashChecksBothPolicies(t *testing.T) {
+	work := t.TempDir()
+	scope := toolpolicy.Context{Workspace: work, CWD: work}
+	runner := &bashCommandRunnerStub{}
+	tool := NewServiceChildBashTool(work, runner)
+	if def := tool.Definition(); def.Name != "bash" || !strings.Contains(def.Description, "nested shell") {
+		t.Errorf("child Bash description lost its restrictions: %+v", def)
+	}
+	for _, command := range []string{"jobs -x setsid printf denied", "compgen -C 'setsid printf denied'", "git status", "sh -c 'printf nested'",
+		"jobs -x git status", "jobs -x bash -c 'printf nested'", "compgen -C 'git status'", "compgen -W '$(git status)'",
+		"nice git status", "find . -exec git status \\;", "nice jobs -x git status", "jobs -x jobs -x git status",
+	} {
+		runner.calls = 0
+		args := bashCommandArgs(t, command)
+		if assessment, err := tool.AssessPermission(scope, args); err != nil || assessment.Behavior != toolpolicy.BehaviorDeny {
+			t.Errorf("%q assessment=%+v error=%v", command, assessment, err)
+		}
+		if result, err := tool.ExecuteResult(t.Context(), args); err != nil || !result.Failed || runner.calls != 0 {
+			t.Errorf("%q result=%+v error=%v runner calls=%d", command, result, err, runner.calls)
+		}
+	}
+	runner.calls = 0
+	args := bashCommandArgs(t, "printf foreground > out")
+	if assessment, err := tool.AssessPermission(scope, args); err != nil || assessment.Behavior != toolpolicy.BehaviorReviewable {
+		t.Errorf("foreground assessment=%+v error=%v", assessment, err)
+	}
+	if result, err := tool.ExecuteResult(t.Context(), args); err != nil || result.Failed || runner.calls != 1 {
+		t.Errorf("foreground result=%+v error=%v runner calls=%d", result, err, runner.calls)
+	}
+	for _, restricted := range []*BashTool{tool, NewManagedBashTool(work, NewBashProcessSupervisor()), NewSupervisedBashTool(work, runner)} {
+		if assessment, err := restricted.AssessPermission(scope, json.RawMessage(`{`)); err != nil || assessment.Behavior != toolpolicy.BehaviorDeny {
+			t.Errorf("malformed arguments assessment=%+v error=%v", assessment, err)
+		}
+	}
 }
 
 func TestRunBashCommandReturnsOutputWithoutModelToolFormatting(t *testing.T) {

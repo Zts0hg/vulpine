@@ -16,6 +16,7 @@ type host struct {
 	composition     *composition
 	mu              sync.Mutex
 	closeMu         sync.Mutex
+	serviceMu       sync.Mutex
 	closing, closed bool
 	creating        int
 	sessions        map[string]*embeddedSession
@@ -57,9 +58,9 @@ func (h *host) open(ctx context.Context, id string, options agent.SessionOptions
 	var core *vulpineruntime.AgentSession
 	if err == nil {
 		if id == "" {
-			core, err = h.composition.harness.CreateSession(ctx, vulpineruntime.Embedded, vulpineruntime.SessionOptions{WorkDir: h.composition.config.WorkDir})
+			core, err = h.composition.harness.CreateSession(ctx, h.composition.profile, vulpineruntime.SessionOptions{WorkDir: h.composition.config.WorkDir})
 		} else {
-			core, err = h.composition.harness.OpenSession(ctx, vulpineruntime.Embedded, session.ID(id))
+			core, err = h.composition.harness.OpenSession(ctx, h.composition.profile, session.ID(id))
 		}
 	}
 	h.mu.Lock()

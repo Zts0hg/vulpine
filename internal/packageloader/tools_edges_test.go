@@ -53,6 +53,39 @@ func TestWorkerFailureLeavesOtherCapabilitiesUsable(t *testing.T) {
 	}
 }
 
+/* TestServiceWaitsForFailedWorkerCleanup checks that service tools join process cleanup on lost replies. */
+func TestServiceWaitsForFailedWorkerCleanup(t *testing.T) {
+	manager, _, _ := loaderFixture(t)
+	installFixture(t, manager, agent.ScopeProject, packageFixture(t, "fixture", "worker"))
+	config := Config{WaitForCancelledTools: true}
+	owner, err := Load(t.Context(), manager.Stores, config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer owner.Close()
+	services, err := owner.NewServices(nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer services.Close(t.Context())
+	registry := tools.NewRegistry()
+	if err := MountForRun(registry, services, "session", "run"); err != nil {
+		t.Fatal(err)
+	}
+	exited := registry.Execute(t.Context(), schema.ToolCall{ID: "fixture-exit", Name: "fxp_fixture__echo", Arguments: json.RawMessage(`{}`)})
+	if !exited.IsError {
+		t.Fatal("fixture did not exit")
+	}
+	select {
+	case <-owner.packages[0].worker.Done():
+	default:
+		t.Fatal("service released a tool before the failed worker was reaped")
+	}
+	if err := owner.WorkerCleanupError(); err != nil {
+		t.Fatalf("successful cleanup blocked reuse: %v", err)
+	}
+}
+
 /* registryexecNames returns the actual advertised identities for failure assertions. */
 func registryexecNames(registry tools.Registry) []string {
 	var names []string

@@ -3,29 +3,35 @@ package tools
 import (
 	"encoding/json"
 	"fmt"
+	"path/filepath"
 	"strings"
 
+	"github.com/Zts0hg/vulpine/internal/privatefile"
 	"github.com/Zts0hg/vulpine/internal/toolpolicy"
 )
 
 func (t *ReadFileTool) AssessPermission(ctx toolpolicy.Context, args json.RawMessage) (toolpolicy.Assessment, error) {
-	return assessFileCall(ctx, t.workDir, t.Name(), args, toolpolicy.EffectObserve, true, toolpolicy.RiskLow)
+	return assessFileCall(ctx, t.workDir, t.userHome, t.Name(), args, toolpolicy.EffectObserve, true, toolpolicy.RiskLow)
 }
 
 func (t *WriteFileTool) AssessPermission(ctx toolpolicy.Context, args json.RawMessage) (toolpolicy.Assessment, error) {
-	return assessFileCall(ctx, t.workDir, t.Name(), args, toolpolicy.EffectMutate, false, toolpolicy.RiskMedium)
+	return assessFileCall(ctx, t.workDir, t.userHome, t.Name(), args, toolpolicy.EffectMutate, false, toolpolicy.RiskMedium)
 }
 
 func (t *EditFileTool) AssessPermission(ctx toolpolicy.Context, args json.RawMessage) (toolpolicy.Assessment, error) {
-	return assessFileCall(ctx, t.workDir, t.Name(), args, toolpolicy.EffectMutate, false, toolpolicy.RiskMedium)
+	return assessFileCall(ctx, t.workDir, t.userHome, t.Name(), args, toolpolicy.EffectMutate, false, toolpolicy.RiskMedium)
 }
 
-func assessFileCall(ctx toolpolicy.Context, workDir, name string, args json.RawMessage, effect toolpolicy.Effect, readOnly bool, workspaceRisk toolpolicy.Risk) (toolpolicy.Assessment, error) {
+/* assessFileCall checks the same target as Execute before classifying its workspace scope. */
+func assessFileCall(ctx toolpolicy.Context, workDir, userHome, name string, args json.RawMessage, effect toolpolicy.Effect, readOnly bool, workspaceRisk toolpolicy.Risk) (toolpolicy.Assessment, error) {
 	var input struct {
 		Path string `json:"path"`
 	}
 	if err := json.Unmarshal(args, &input); err != nil || strings.TrimSpace(input.Path) == "" {
 		return humanOnlyAssessment(name, "invalid or missing file path"), nil
+	}
+	if privatefile.ProtectedAt(filepath.Join(workDir, input.Path), userHome) {
+		return toolpolicy.Assessment{Behavior: toolpolicy.BehaviorDeny, Action: name, Reason: privatefile.ErrPrivate.Error(), RiskHint: toolpolicy.RiskHigh}, nil
 	}
 	workspace := firstPolicyValue(ctx.Workspace, workDir)
 	cwd := firstPolicyValue(ctx.CWD, workDir, workspace)
@@ -53,7 +59,16 @@ func assessFileCall(ctx toolpolicy.Context, workDir, name string, args json.RawM
 
 func (t *BashTool) AssessPermission(ctx toolpolicy.Context, args json.RawMessage) (toolpolicy.Assessment, error) {
 	var input bashArgs
-	if err := json.Unmarshal(args, &input); err != nil || strings.TrimSpace(input.Command) == "" {
+	if err := json.Unmarshal(args, &input); err != nil {
+		if t.restricted() {
+			return toolpolicy.Assessment{Behavior: toolpolicy.BehaviorDeny, Action: "bash", Reason: "invalid shell arguments", RiskHint: toolpolicy.RiskHigh}, nil
+		}
+		return humanOnlyAssessment("bash", "invalid or missing shell command"), nil
+	}
+	if reason := t.commandRejection(input.Command); reason != "" {
+		return toolpolicy.Assessment{Behavior: toolpolicy.BehaviorDeny, Action: "bash", Reason: reason, RiskHint: toolpolicy.RiskHigh}, nil
+	}
+	if strings.TrimSpace(input.Command) == "" {
 		return humanOnlyAssessment("bash", "invalid or missing shell command"), nil
 	}
 	command := strings.TrimSpace(input.Command)

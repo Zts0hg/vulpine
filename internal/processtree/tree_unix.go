@@ -44,11 +44,23 @@ func start(cmd *exec.Cmd) (Tree, error) {
 		_ = anchorOutput.Close()
 		return nil, fmt.Errorf("create process-tree readiness pipe: %w", err)
 	}
-	anchor := exec.Command(anchorShell, "-c", "trap '' TERM; printf x; IFS= read -r _")
+	foreground.RLock()
+	script := "trap '' TERM; printf x; IFS= read -r _"
+	if foreground.lock != nil {
+		// The parent is the sole pipe writer. Even on an abrupt exit, the
+		// anchor still owns the lock while killing its own process group.
+		script += "; kill -KILL 0"
+	}
+	anchor := exec.Command(anchorShell, "-c", script)
 	anchor.Stdin = anchorInput
 	anchor.Stdout = readyOutput
 	anchor.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	if err := anchor.Start(); err != nil {
+	if foreground.lock != nil {
+		anchor.ExtraFiles = []*os.File{foreground.lock}
+	}
+	err = anchor.Start()
+	foreground.RUnlock()
+	if err != nil {
 		_ = anchorInput.Close()
 		_ = anchorOutput.Close()
 		_ = readyInput.Close()
@@ -156,8 +168,8 @@ func (tree *unixTree) signalLocked(force bool) error {
 	return nil
 }
 
-/* Release hands the group back to its survivors: the anchor's stdin closes so
- * the ownership anchor exits on its own, and no group signal is sent. */
+/* Release normally leaves survivors running. A foreground service owns
+ * descendants exclusively, so its anchor kills the group on pipe closure. */
 func (tree *unixTree) Release(timeout time.Duration) error {
 	tree.mu.Lock()
 	defer tree.mu.Unlock()

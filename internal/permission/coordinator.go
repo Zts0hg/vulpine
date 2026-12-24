@@ -160,6 +160,9 @@ func (c *Coordinator) AuthorizeWithEvidence(ctx context.Context, call schema.Too
 		snap = *c.frozenMode
 	}
 	decision := Classify(c.workspace, c.cwd, c.source, call, assessments...)
+	if decision.Denied {
+		return fmt.Errorf("tool capability denied: %s", decision.Reason)
+	}
 	request := decision.Request
 	if snap.EffectiveMode == ModeFullAccess || decision.AllowFastPath {
 		return nil
@@ -260,15 +263,20 @@ func (r *Registry) GetAvailableTools() []schema.ToolDefinition { return r.base.G
 
 // Execute authorizes the call before delegating to the base registry.
 func (r *Registry) Execute(ctx context.Context, call schema.ToolCall) schema.ToolResult {
-	if !toolAdvertised(r.base, call.Name) {
+	available := r.base.GetAvailableTools()
+	if !toolAdvertised(available, call.Name) {
 		return r.base.Execute(ctx, call)
 	}
 	assessment := missingAssessment(call.Name)
 	if registry, ok := r.base.(tools.PermissionRegistry); ok {
+		allows := tools.CallerToolCheck(ctx)
 		candidate, found, err := registry.AssessPermission(call.Name, toolpolicy.Context{
 			Workspace: r.coordinator.workspace,
 			CWD:       r.coordinator.cwd,
 			Source:    string(r.coordinator.source),
+			AllowsTool: func(name string) bool {
+				return allows(name) && toolAdvertised(available, name)
+			},
 		}, call.Arguments)
 		switch {
 		case err != nil:
@@ -294,8 +302,9 @@ func (r *Registry) Execute(ctx context.Context, call schema.ToolCall) schema.Too
 	return r.base.Execute(ctx, call)
 }
 
-func toolAdvertised(registry tools.Registry, name string) bool {
-	for _, definition := range registry.GetAvailableTools() {
+/* toolAdvertised checks a single snapshot of the underlying registry, including any filters. */
+func toolAdvertised(available []schema.ToolDefinition, name string) bool {
+	for _, definition := range available {
 		if definition.Name == name {
 			return true
 		}
