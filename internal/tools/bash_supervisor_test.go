@@ -47,6 +47,32 @@ func TestBashProcessSupervisorCancellationTerminatesAndReapsActiveGroup(t *testi
 	}
 }
 
+/*
+TestManagedBashWaitsForTermination checks that cleanup can synchronously close
+admission and join a command even while its caller still has a live context.
+*/
+func TestManagedBashWaitsForTermination(t *testing.T) {
+	work := t.TempDir()
+	supervisor := NewBashProcessSupervisor()
+	result := make(chan BashCommandResult, 1)
+	go func() {
+		result <- supervisor.Run(t.Context(), work, "touch started; sleep 5", 10*time.Second)
+	}()
+	waitForSupervisorFile(t, filepath.Join(work, "started"), 3*time.Second)
+	if err := supervisor.StopAndWait(); err != nil {
+		t.Fatal(err)
+	}
+	if supervisor.activeCount() != 0 {
+		t.Fatal("cleanup left a process active")
+	}
+	if r := <-result; r.Err == nil {
+		t.Fatal("command was not terminated")
+	}
+	if r := supervisor.Run(t.Context(), work, "touch late", time.Second); r.Err == nil {
+		t.Fatal("admitted a late command")
+	}
+}
+
 func TestBashProcessSupervisorCancellationPreventsDescendantSideEffects(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("process-group cancellation requires Unix")

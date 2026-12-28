@@ -24,6 +24,8 @@ const (
 	AutodevPipeline ProfileName = "AutodevPipeline"
 	/* Embedded selects explicit reusable sessions for public in-process hosts. */
 	Embedded ProfileName = "Embedded"
+	/* Service runs an installed service's session under the host scheduler. */
+	Service ProfileName = "Service"
 )
 
 var profileOrder = [...]ProfileName{
@@ -33,6 +35,7 @@ var profileOrder = [...]ProfileName{
 	ChildRun,
 	AutodevPipeline,
 	Embedded,
+	Service,
 }
 
 /* ProfileSnapshot is the flat immutable representation of one resolved profile. */

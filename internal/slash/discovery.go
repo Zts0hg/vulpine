@@ -118,55 +118,51 @@ func loadCommandsFromRoot(root, configDir string, source CommandSource) []*Comma
 	}
 
 	var commands []*Command
-	commands = append(commands, loadFromCommandsDir(filepath.Join(base, commandsSubdir), source)...)
-	commands = append(commands, loadFromSkillsDir(filepath.Join(base, skillsSubdir), source)...)
+	commands = append(commands, loadFromResourceDir(filepath.Join(base, commandsSubdir), source, true, nil)...)
+	commands = append(commands, loadFromResourceDir(filepath.Join(base, skillsSubdir), source, false, nil)...)
 	return commands
 }
 
-func loadFromCommandsDir(dir string, source CommandSource) []*Command {
-	return loadFromResourceDir(dir, source, true)
-}
-
-func loadFromSkillsDir(dir string, source CommandSource) []*Command {
-	return loadFromResourceDir(dir, source, false)
-}
-
-/* loadFromResourceDir skips hidden storage and treats a skill directory as one resource, not a namespace. */
-func loadFromResourceDir(dir string, source CommandSource, allowMarkdown bool) []*Command {
-	if info, err := os.Stat(dir); err != nil || !info.IsDir() {
+/*
+loadFromResourceDir treats each skill directory as one resource. Service
+discovery walks and reads through the same confined directory handle.
+*/
+func loadFromResourceDir(dir string, source CommandSource, allowMarkdown bool, root *os.Root) []*Command {
+	files := os.DirFS(dir)
+	if root != nil {
+		files = root.FS()
+	} else if info, err := os.Lstat(dir); err != nil || !info.IsDir() {
 		return nil
 	}
 	var out []*Command
-	walkErr := filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
+	walkErr := fs.WalkDir(files, ".", func(rel string, d fs.DirEntry, err error) error {
+		path := filepath.Join(dir, filepath.FromSlash(rel))
 		if err != nil {
 			log.Printf("[slash] walk error at %s: %v", path, err)
 			return nil
 		}
-		if path != dir && strings.HasPrefix(d.Name(), ".") {
+		if rel != "." && strings.HasPrefix(d.Name(), ".") {
 			if d.IsDir() {
 				return fs.SkipDir
 			}
 			return nil
 		}
 		if d.IsDir() {
-			if path == dir {
+			if rel == "." {
 				return nil
 			}
 			/* A case-insensitive lookup also finds an ordinary skill.md command. */
-			entries, err := os.ReadDir(path)
+			entries, err := fs.ReadDir(files, rel)
 			if err != nil || !slices.ContainsFunc(entries, func(child fs.DirEntry) bool { return child.Name() == skillFileName }) {
 				return nil
 			}
-			skillFile := filepath.Join(path, skillFileName)
-			if info, err := os.Stat(skillFile); err != nil || info.IsDir() {
+			skillFile := rel + "/" + skillFileName
+			if info, err := fs.Stat(files, skillFile); err != nil || info.IsDir() {
 				return nil
 			}
-			rel, err := filepath.Rel(dir, path)
-			if err == nil {
-				if cmd, ok := loadCommandFile(skillFile, pathToName(rel), source); ok {
-					cmd.SkillDir = path
-					out = append(out, cmd)
-				}
+			if cmd, ok := loadCommandFile(root, dir, skillFile, pathToName(rel), source); ok {
+				cmd.SkillDir = path
+				out = append(out, cmd)
 			}
 			return fs.SkipDir
 		}
@@ -180,16 +176,12 @@ func loadFromResourceDir(dir string, source CommandSource, allowMarkdown bool) [
 			return nil
 		}
 
-		rel, relErr := filepath.Rel(dir, path)
-		if relErr != nil {
-			return nil
-		}
 		name := pathToName(strings.TrimSuffix(rel, mdExt))
 		if name == "" {
 			return nil
 		}
 
-		cmd, ok := loadCommandFile(path, name, source)
+		cmd, ok := loadCommandFile(root, dir, rel, name, source)
 		if !ok {
 			return nil
 		}
@@ -211,18 +203,24 @@ func pathToName(rel string) string {
 	return strings.ReplaceAll(rel, "/", ":")
 }
 
-func loadCommandFile(path, name string, source CommandSource) (*Command, bool) {
-	info, err := os.Stat(path)
-	if err != nil {
-		log.Printf("[slash] stat %s failed: %v", path, err)
-		return nil, false
+func loadCommandFile(root *os.Root, dir, rel, name string, source CommandSource) (*Command, bool) {
+	path := filepath.Join(dir, filepath.FromSlash(rel))
+	var data []byte
+	var err error
+	if root != nil {
+		data, err = readServiceCommand(root, rel, path)
+	} else {
+		info, statErr := os.Stat(path)
+		if statErr != nil {
+			log.Printf("[slash] stat %s failed: %v", path, statErr)
+			return nil, false
+		}
+		if info.Size() > maxCommandFileSize {
+			log.Printf("[slash] skipping %s: size %d exceeds limit %d", path, info.Size(), maxCommandFileSize)
+			return nil, false
+		}
+		data, err = privatefile.ReadFile(path)
 	}
-	if info.Size() > maxCommandFileSize {
-		log.Printf("[slash] skipping %s: size %d exceeds limit %d", path, info.Size(), maxCommandFileSize)
-		return nil, false
-	}
-
-	data, err := privatefile.ReadFile(path)
 	if err != nil {
 		log.Printf("[slash] read %s failed: %v", path, err)
 		return nil, false

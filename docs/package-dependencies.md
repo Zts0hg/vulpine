@@ -116,7 +116,7 @@ The diagram is a directed acyclic graph, not a rule that every execution path mu
 | `internal/toolprotocol` | Narrow tool-invocation lineage, effective-capability snapshot, and structured execution-result values shared without importing the concrete tool registry. |
 | `internal/slash` | Slash command parsing and execution planning, including inline/fork dispatch over consumer-owned runners and inherited effective-capability snapshots. It does not own runtime, profiles, or concrete child execution. |
 | `internal/modelinvoke` | Provider transport adaptation, response/error normalization, invocation options, and per-run model-call lifecycle hooks for `engine.ModelInvoker`. It does not own turns, context, or provider configuration. |
-| `internal/processtree` | Platform process-tree containment and bounded terminal cleanup. Unix groups retain a signal-ignoring ownership anchor until final cleanup so a reaped command PID cannot be reused as an unrelated PGID; Windows commands are suspended until assigned to a kill-on-close Job Object. Callers retain command-specific timeout, output, and outcome policy. |
+| `internal/processtree` | Platform process-tree containment and bounded terminal cleanup. Unix groups retain a signal-ignoring ownership anchor until final cleanup so a reaped command PID cannot be reused as an unrelated PGID; Windows commands are suspended until assigned to a kill-on-close Job Object. The foreground service binds its control lock to Unix ownership anchors. Each anchor retains the lock while terminating its group on owner loss. The lock descriptor never goes to the task command. Callers retain command-specific timeout, output, and outcome policy. |
 | `internal/runtimecompaction` | Translation of concrete compaction mechanics into runtime-owned durable-state and run-local projection proposals plus blocking-budget decisions. It never commits compact state. |
 | `internal/runtimejournal` | Run-scoped compatibility persistence for non-authoritative transcript, metrics, and tracing artifacts around runtime facts and model/tool mechanisms. It never owns conversation recovery or terminal outcome policy. |
 | `internal/turnpolicy` | Immutable factories for run-scoped recovery, reminder, completion, and TODO decisions. Runtime supplies already-bound queries; this package does not read persistence, select tools, emit telemetry, or own conversation state. |
@@ -166,6 +166,8 @@ flowchart TD
     CMD[cmd/vulpine] --> LOADER
     INSTALL[internal/packageinstall] --> CONFIG
     INSTALL --> TREE[internal/processtree]
+    CMD --> SERVICE[internal/service]
+    SERVICE --> TREE
     TRANSPORT --> HELPER
     TRANSPORT --> TREE
     CONFIG --> AGENT
@@ -178,12 +180,30 @@ flowchart TD
 | `extension` | `agent`; otherwise standard library only |
 | `vulpine` | `agent`, `internal/agenthost`; otherwise standard library only |
 | `internal/packageconfig` | `agent` |
+| `internal/service` | `internal/processtree` |
 | `internal/packageinstall` | `agent`, `internal/packageconfig`, `internal/processtree` |
 | `internal/extensionproc` | `agent`, `extension`, `internal/processtree` |
 | `internal/packageloader` | `agent`, `extension` (typed registration/host callback values), `internal/packageconfig`, `internal/extensionproc`, `internal/slash`, `internal/runtime` (session-services and capability ports only), `internal/tools`, `internal/toolprotocol`, `internal/toolpolicy`, `internal/schema` (permission-bounded mounting and result adaptation) |
 | `internal/scenarioexec` | `agent`, `extension`, `internal/packageconfig`, `internal/extensionproc`, `internal/slash`, `internal/schema` for the same JSON argument key checks used by package tools |
 | `internal/packagecmd` | `internal/app` |
 | `internal/agenthost` | `agent`; `internal/packageconfig`, `internal/packageloader`, `internal/scenarioexec`; existing `internal/runtime`, `internal/engine`, `internal/session`, `internal/provider`, `internal/modelinvoke`, `internal/tools`, `internal/registryexec`, `internal/toolruntime`, `internal/permission`, `internal/compaction`, `internal/runtimecompaction`, `internal/runtimejournal`, `internal/childruntime`, `internal/mcpintegration`, `internal/schema`, `internal/slash`; explicit provider validation through `internal/llmconfig` and `internal/effort`, session context through `internal/memory` and `internal/media`, constrained results through `internal/toolresult`, and existing execution adapters `internal/turnpolicy`, `internal/slash/skilltool`, `internal/subagent` |
+
+### Installed service boundary
+
+`cmd/vulpine` binds `internal/service` to a service-specific construction path in `internal/agenthost` and a leased process from `internal/packageloader` through `internal/extensionproc`. Only the command imports the coordinator and supplies its execution and delivery functions. The coordinator uses the standard library and `internal/processtree` to bound Git operations and clean up descendants such as checkout hooks. It owns project and conversation routing, independent Git worktrees, durable admission, scheduling, decisions and local control. The runtime remains the writer of conversation records. `internal/session` keeps service conversations in a separate store.
+
+The channel executable runs only on explicit startup. Its versioned stdio messages are distinct from invocation-bound scenario workers. Platform dependencies stay in the independent repository. The executable checks in `internal/architecturetest` protect the coordinator boundary and the existing import ceiling.
+
+```mermaid
+flowchart LR
+    Cmd[cmd/vulpine] --> Manager[internal/service]
+    Manager --> Tree[internal/processtree]
+    Cmd --> Host[internal/agenthost]
+    Cmd --> Loader[internal/packageloader]
+    Loader --> Process[internal/extensionproc]
+    Process -. stdio .-> Adapter[Installed channel process]
+    Host --> Runtime[internal/runtime]
+```
 
 The embedded composition selects an explicitly configured provider and compactor together for each run. Run-local context owns their journals; session services retain approval state, the skill registry, MCP ownership and package references across ordinary run completion. The same constrained executor freezes all mounted capabilities after permission decoration. Public callbacks supply approval responses rather than replacing permission classification. The additional exact `internal/agenthost → internal/todopolicy` edge supplies the existing capability-scoped TODO reminder; `internal/agenthost → internal/toolpolicy` supplies the existing context for prepared skill assessment. No provider environment/settings lookup or CLI single-run journal is used by this assembly.
 
@@ -219,8 +239,9 @@ The architecture keeps one Go module and direct in-process interfaces within the
 | `ChildRun` | `subagent.Runner port -> childruntime.Runner -> runtime.ChildRunner -> runtime.AgentSession -> engine.AgentEngine` | `internal/childruntime` is the sole concrete one-level child composition. |
 | `AutodevPipeline` | `cmd/vulpine or TUI launcher -> autodev.RuntimeCoreRunner -> runtime.AgentSession -> engine.AgentEngine` | Autodev is a direct runtime control client; its backlog/worktree/SDD/publication control remains outside runtime. |
 | `Embedded` | `vulpine -> agenthost -> runtime.AgentSession -> engine.AgentEngine` | The Go host supplies session ownership and approval callbacks. |
+| `Service` | `cmd/vulpine -> service.Coordinator -> cmd/vulpine runner -> agenthost -> runtime.AgentSession -> engine.AgentEngine` | The coordinator schedules channel and local tasks. The runner supplies session storage, project scope and approval callbacks. |
 
-Runs on the same session are serialized. Distinct sessions have independent admission. The six profiles above comprise the current catalog.
+Runs on the same session are serialized. Distinct sessions have independent admission.
 
 `RuntimeHarness` is the only production caller of `engine.NewAgentEngine`. Architecture tests independently reject old app, engine, context, session, benchmark, child, CLI, Autodev, and TUI paths. The production import graph has no target-rule violation, and `internal/architecturetest/allowlist.json` contains an empty `violations` array.
 

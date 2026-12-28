@@ -24,6 +24,8 @@ const (
 
 // PolicyDecision classifies a request before reviewer or user approval.
 type PolicyDecision struct {
+	/* Denied prevents any approval path from overriding a tool restriction. */
+	Denied         bool
 	AllowFastPath  bool
 	RequiresReview bool
 	HumanOnly      bool
@@ -56,6 +58,8 @@ func Classify(workspace string, cwd string, source Source, call schema.ToolCall,
 		Capabilities: assessment,
 	}
 	switch assessment.Behavior {
+	case toolpolicy.BehaviorDeny:
+		return PolicyDecision{Denied: true, Request: req, Reason: assessment.Reason}
 	case toolpolicy.BehaviorFastAllow:
 		return PolicyDecision{AllowFastPath: true, Request: req, Reason: assessment.Reason}
 	case toolpolicy.BehaviorReviewable:
@@ -67,6 +71,8 @@ func Classify(workspace string, cwd string, source Source, call schema.ToolCall,
 
 func normalizeAssessment(toolName string, assessment toolpolicy.Assessment) toolpolicy.Assessment {
 	switch assessment.Behavior {
+	case toolpolicy.BehaviorDeny:
+		return assessment
 	case toolpolicy.BehaviorFastAllow, toolpolicy.BehaviorReviewable, toolpolicy.BehaviorHumanOnly:
 	default:
 		return missingAssessment(toolName)

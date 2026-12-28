@@ -7,6 +7,8 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"maps"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -18,6 +20,7 @@ import (
 	vulpineruntime "github.com/Zts0hg/vulpine/internal/runtime"
 	"github.com/Zts0hg/vulpine/internal/schema"
 	"github.com/Zts0hg/vulpine/internal/toolprotocol"
+	"github.com/Zts0hg/vulpine/internal/tools"
 )
 
 /* Client is the protocol behavior owned by a host's server generation. */
@@ -54,9 +57,10 @@ type serverState struct {
 /* Host owns independent root connections and serializes every server's operations. */
 type Host struct {
 	mu           sync.RWMutex
-	home, work   string
+	load         func() mcpconfig.Snapshot
 	connector    Connector
 	servers      map[string]*serverState
+	service      bool
 	closed       bool
 	configErrors []string
 	owner        context.Context
@@ -84,6 +88,31 @@ func New(ctx context.Context, home, work string, connector Connector) (*Host, er
 }
 
 func newHost(ctx context.Context, home, work string, connector Connector, selected string) (*Host, error) {
+	return startHost(ctx, home, connector, selected, false, func() mcpconfig.Snapshot {
+		return mcpconfig.Load(home, work, nil)
+	})
+}
+
+/*
+NewService reuses the project's trusted configuration on startup and reconnect.
+
+	Stdio tools run inside this session's worktree. HTTP OAuth keeps the configured scope.
+*/
+func NewService(ctx context.Context, home, project, work string, userNames []string, connector Connector) (*Host, error) {
+	grants := slices.Clone(userNames)
+	return startHost(ctx, home, connector, "", true, func() mcpconfig.Snapshot {
+		snapshot := mcpconfig.LoadService(home, project, grants)
+		for name, server := range snapshot.Servers {
+			if server.Definition.Transport == "stdio" {
+				server.ScopeDir = work
+				snapshot.Servers[name] = server
+			}
+		}
+		return snapshot
+	})
+}
+
+func startHost(ctx context.Context, home string, connector Connector, selected string, service bool, load func() mcpconfig.Snapshot) (*Host, error) {
 	if connector == nil {
 		auth := mcpauth.NewManager(home)
 		connector = func(ctx context.Context, server mcpconfig.Server) (Client, error) {
@@ -91,8 +120,8 @@ func newHost(ctx context.Context, home, work string, connector Connector, select
 		}
 	}
 	owner, cancel := context.WithCancel(context.Background())
-	h := &Host{owner: owner, cancel: cancel, home: home, work: work, connector: connector, servers: make(map[string]*serverState)}
-	snapshot := mcpconfig.Load(home, work, nil)
+	h := &Host{owner: owner, cancel: cancel, load: load, connector: connector, servers: make(map[string]*serverState), service: service}
+	snapshot := h.load()
 	h.configErrors = append([]string(nil), snapshot.Errors...)
 	names := make([]string, 0, len(snapshot.Servers))
 	for name := range snapshot.Servers {
@@ -237,7 +266,7 @@ func (h *Host) Reconnect(ctx context.Context, name string) error {
 			return err
 		}
 	}
-	snapshot := mcpconfig.Load(h.home, h.work, nil)
+	snapshot := h.load()
 	definition, exists := snapshot.Servers[name]
 	if !exists {
 		disabled := false
@@ -308,6 +337,42 @@ func (b *borrowed) Reconnect(context.Context, string) error {
 }
 func (b *borrowed) Close(context.Context) error { return nil }
 
+type callFailureKey struct{}
+
+// WithCallFailureObserver binds a run-scoped notice to failures after MCP
+// dispatch. The observer must tolerate concurrent child calls. Rejections
+// before dispatch and successful responses do not trigger it.
+func WithCallFailureObserver(ctx context.Context, notify func()) context.Context {
+	return context.WithValue(ctx, callFailureKey{}, notify)
+}
+
+/*
+resourceURI checks the live server generation and the caller's access to a link origin.
+Assessment snapshots origins without waiting for the server gate. Execution checks again
+under the gate in case the connection changed while the caller was waiting for approval.
+*/
+func (h *Host) resourceURI(entry *serverState, generation uint64, args json.RawMessage, allows func(string) bool) (string, error) {
+	var request struct {
+		URI string `json:"uri"`
+	}
+	if json.Unmarshal(args, &request) != nil {
+		return "", fmt.Errorf("invalid resource request")
+	}
+	h.mu.RLock()
+	if h.closed || entry.status.State != "ready" || entry.generation != generation {
+		h.mu.RUnlock()
+		return "", fmt.Errorf("MCP resource connection is unavailable or stale")
+	}
+	origins := slices.Collect(maps.Keys(entry.links[request.URI]))
+	h.mu.RUnlock()
+	for _, origin := range origins {
+		if allows == nil || allows(origin) {
+			return request.URI, nil
+		}
+	}
+	return "", fmt.Errorf("resource link is unknown or originating tool is forbidden")
+}
+
 func (h *Host) invoke(ctx context.Context, entry *serverState, generation uint64, name, remote string, resource bool, args json.RawMessage) (toolprotocol.ExecutionResult, error) {
 	caller := ctx
 	h.mu.RLock()
@@ -347,28 +412,18 @@ func (h *Host) invoke(ctx context.Context, entry *serverState, generation uint64
 	var result toolprotocol.ExecutionResult
 	var err error
 	if resource {
-		var request struct {
-			URI string `json:"uri"`
+		uri, checkErr := h.resourceURI(entry, generation, args, tools.CallerToolCheck(ctx))
+		if checkErr != nil {
+			return toolprotocol.ExecutionResult{}, checkErr
 		}
-		if json.Unmarshal(args, &request) != nil {
-			return toolprotocol.ExecutionResult{}, fmt.Errorf("invalid resource request")
-		}
-		origins := entry.links[request.URI]
-		allowed := false
-		for origin := range origins {
-			if callerAllows(ctx, origin) {
-				allowed = true
-				break
-			}
-		}
-		if !allowed {
-			return toolprotocol.ExecutionResult{}, fmt.Errorf("resource link is unknown or originating tool is forbidden")
-		}
-		result, err = client.ReadResource(ctx, request.URI)
+		result, err = client.ReadResource(ctx, uri)
 	} else {
 		result, err = client.Call(ctx, remote, args)
 	}
 	if err != nil {
+		if notify, _ := caller.Value(callFailureKey{}).(func()); notify != nil {
+			notify()
+		}
 		authorizationRequired := errors.Is(err, mcpclient.ErrAuthorizationRequired)
 		if caller.Err() == nil || authorizationRequired {
 			h.mu.Lock()
@@ -388,10 +443,12 @@ func (h *Host) invoke(ctx context.Context, entry *serverState, generation uint64
 	}
 	for _, part := range result.ContentParts {
 		if part.Type == "resource_link" {
+			h.mu.Lock()
 			if entry.links[part.URI] == nil {
 				entry.links[part.URI] = make(map[string]bool)
 			}
 			entry.links[part.URI][name] = true
+			h.mu.Unlock()
 		}
 	}
 	return result, nil

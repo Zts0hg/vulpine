@@ -38,6 +38,8 @@ type Manifest struct {
 	Tools []Tool `json:"tools,omitempty"`
 	/* Worker optionally supplies executable scenario and tool implementations. */
 	Worker *Worker `json:"worker,omitempty"`
+	/* Service declares a separately launched foreground adapter. */
+	Service *Service `json:"service,omitempty"`
 }
 
 /*
@@ -180,11 +182,8 @@ func (m Manifest) validateStructure() error {
 	if m.ManifestVersion != 1 {
 		return fmt.Errorf("manifestVersion must be 1")
 	}
-	if err := validateName(m.Name, 24); err != nil {
-		return fmt.Errorf("name: %w", err)
-	}
-	if m.Name == "vulpine" || m.Name == "core" {
-		return fmt.Errorf("name %q is reserved for the host", m.Name)
+	if err := ValidatePackageName(m.Name); err != nil {
+		return err
 	}
 	if _, err := parseReleaseVersion(m.Version); err != nil {
 		return fmt.Errorf("version: %w", err)
@@ -192,8 +191,12 @@ func (m Manifest) validateStructure() error {
 	if _, _, err := m.HostAPI.bounds(); err != nil {
 		return err
 	}
-	if len(m.Skills)+len(m.Entries)+len(m.Tools) == 0 {
-		return fmt.Errorf("manifest must declare skills, entries or tools")
+	if m.Service != nil {
+		if err := m.Service.validate(); err != nil {
+			return err
+		}
+	} else if len(m.Skills)+len(m.Entries)+len(m.Tools) == 0 {
+		return fmt.Errorf("manifest must declare skills, entries, tools or a service")
 	}
 	skillRoots := make([]string, 0, len(m.Skills))
 	for index, directory := range m.Skills {
@@ -275,6 +278,17 @@ func (m Manifest) validateStructure() error {
 				return fmt.Errorf("worker.command executable: %w", err)
 			}
 		}
+	}
+	return nil
+}
+
+/* ValidatePackageName checks the shared installation and CLI package identity. */
+func ValidatePackageName(name string) error {
+	if err := validateName(name, 24); err != nil {
+		return fmt.Errorf("name: %w", err)
+	}
+	if name == "vulpine" || name == "core" {
+		return fmt.Errorf("name %q is reserved for the host", name)
 	}
 	return nil
 }

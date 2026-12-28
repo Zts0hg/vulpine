@@ -64,7 +64,7 @@ func (i *invocation) executeSkill(ctx context.Context, entry Entry, request agen
 		return i.fail(err, agent.CodeInvalidArguments, "preparation")
 	}
 	bridge := &skillFork{invocation: i, entry: entry}
-	executor := slash.NewExecutor(slash.WithWorkDir(i.binding.WorkDir), slash.WithForkRunner(bridge))
+	executor := slash.NewExecutor(slash.WithWorkDir(i.binding.WorkDir), slash.WithForkRunner(bridge), slash.WithManagedShell(i.binding.ManagedShell))
 	plan, err := executor.PlanArguments(&command, args, i.binding.SessionID)
 	if err != nil {
 		return i.fail(err, agent.CodeInvalidArguments, "preparation")

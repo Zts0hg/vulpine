@@ -111,7 +111,9 @@ func TestActiveCallerCancellationKeepsHealthyConnection(t *testing.T) {
 	}
 	defer h.Close(context.Background())
 	e := h.servers["browser"]
-	ctx, cancel := context.WithCancel(context.Background())
+	var warnings atomic.Int32
+	base := WithCallFailureObserver(t.Context(), func() { warnings.Add(1) })
+	ctx, cancel := context.WithCancel(base)
 	done := make(chan error, 1)
 	go func() {
 		_, err := h.invoke(ctx, e, e.generation, ToolName("browser", "click"), "click", false, nil)
@@ -125,8 +127,17 @@ func TestActiveCallerCancellationKeepsHealthyConnection(t *testing.T) {
 	if e.status.State != "ready" {
 		t.Fatalf("caller cancellation invalidated connection: %+v", e.status)
 	}
+	if warnings.Load() != 1 {
+		t.Fatal("caller did not receive uncertainty notice")
+	}
 	close(f.release)
-	if _, err := h.invoke(context.Background(), e, e.generation, ToolName("browser", "click"), "click", false, nil); err != nil {
+	if _, err := h.invoke(base, e, e.generation, ToolName("browser", "click"), "click", false, nil); err != nil {
 		t.Fatal(err)
+	}
+	if _, err := h.invoke(ctx, e, e.generation, ToolName("browser", "click"), "click", false, nil); err == nil {
+		t.Fatal("dispatched cancelled call")
+	}
+	if warnings.Load() != 1 {
+		t.Fatal("successful or undispatched operation marked uncertain")
 	}
 }

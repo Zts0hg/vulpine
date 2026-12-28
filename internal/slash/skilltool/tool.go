@@ -17,9 +17,10 @@ import (
 // execution pipeline (argument substitution, shell embedding, variable
 // replacement, hooks, inline-or-fork dispatch) as a single tool call.
 type SkillTool struct {
-	registry  *slash.Registry
-	executor  *slash.Executor
-	sessionID func() string
+	registry              *slash.Registry
+	executor              *slash.Executor
+	sessionID             func() string
+	denyInvalidInvocation bool
 }
 
 // NewSkillTool constructs a SkillTool bound to the given registry and
@@ -30,6 +31,13 @@ func NewSkillTool(registry *slash.Registry, executor *slash.Executor, sessionID 
 		sessionID = func() string { return "" }
 	}
 	return &SkillTool{registry: registry, executor: executor, sessionID: sessionID}
+}
+
+/* NewServiceSkillTool prevents service approval requests for calls that cannot run. */
+func NewServiceSkillTool(registry *slash.Registry, executor *slash.Executor, sessionID func() string) *SkillTool {
+	t := NewSkillTool(registry, executor, sessionID)
+	t.denyInvalidInvocation = true
+	return t
 }
 
 // Name returns the tool identifier "skill".
@@ -68,17 +76,24 @@ type skillToolArgs struct {
 func (t *SkillTool) AssessPermission(ctx toolpolicy.Context, raw json.RawMessage) (toolpolicy.Assessment, error) {
 	args, cmd, err := t.resolve(raw)
 	if err != nil || t.executor == nil {
-		return skillHumanOnly(t.Name(), firstError(err, "skill executor not configured")), nil
+		return t.invalidInvocation(t.Name(), firstError(err, "skill executor not configured")), nil
 	}
 	plan, err := t.executor.Plan(cmd, args.Arguments, t.sessionID())
 	if err != nil {
-		return skillHumanOnly(t.Name()+" "+args.Name, err.Error()), nil
+		return t.invalidInvocation(t.Name()+" "+args.Name, err.Error()), nil
 	}
 	return AssessPreparedPlan(ctx, skillAction(t.Name(), args, plan.Commands), args.Name, plan, t.executor.ForkPermissionEnforced())
 }
 
 /* AssessPreparedPlan assesses an already frozen plan without reparsing arguments or executing preparation. */
 func AssessPreparedPlan(ctx toolpolicy.Context, action, target string, plan slash.ExecutionPlan, nestedEnforcement bool) (toolpolicy.Assessment, error) {
+	if plan.ManagedShell {
+		for _, command := range plan.Commands {
+			if !toolpolicy.ManagedShellAllowed(command) {
+				return toolpolicy.Assessment{Behavior: toolpolicy.BehaviorDeny, Action: action, Reason: "Service skill rejected background, detached, or unclassified shell execution.", RiskHint: toolpolicy.RiskHigh}, nil
+			}
+		}
+	}
 	assessment := toolpolicy.Assessment{
 		Behavior: toolpolicy.BehaviorReviewable,
 		Action:   action,
@@ -188,9 +203,14 @@ func (t *SkillTool) resolve(raw json.RawMessage) (skillToolArgs, *slash.Command,
 	return args, cmd, nil
 }
 
-func skillHumanOnly(action, reason string) toolpolicy.Assessment {
+/* invalidInvocation preserves the ordinary human review fallback outside services. */
+func (t *SkillTool) invalidInvocation(action, reason string) toolpolicy.Assessment {
+	behavior := toolpolicy.BehaviorHumanOnly
+	if t.denyInvalidInvocation {
+		behavior = toolpolicy.BehaviorDeny
+	}
 	return toolpolicy.Assessment{
-		Behavior: toolpolicy.BehaviorHumanOnly,
+		Behavior: behavior,
 		Action:   action,
 		Effects:  []toolpolicy.Effect{toolpolicy.EffectUnknown},
 		Scope:    toolpolicy.ScopeUnknown,

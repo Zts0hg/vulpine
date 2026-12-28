@@ -38,6 +38,38 @@ func TestInvokerNormalizesProviderResponseAndEffort(t *testing.T) {
 	}
 }
 
+// TestServiceMissingToolCallIDs verifies opt-in correlation before the engine executes tools.
+func TestServiceMissingToolCallIDs(t *testing.T) {
+	response := &schema.Message{Role: schema.RoleAssistant, ToolCalls: []schema.ToolCall{
+		{Name: "read_file"}, {Name: "read_file", ID: "unknown"}, {Name: "read_file"},
+	}}
+	transport := &stubProvider{response: &provider.GenerateResponse{Message: response}}
+	seen := map[string]bool{"unknown": true}
+	for _, assign := range []bool{true, false} {
+		run, err := New(transport, Config{AssignMissingToolCallIDs: assign}).StartRun(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		for range 2 {
+			result, err := run.Invoke(t.Context(), engine.RunContext{}, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			calls := result.Message.ToolCalls
+			if len(calls) != 3 || calls[1].ID != "unknown" {
+				t.Fatalf("supplied ID changed: %+v", calls)
+			}
+			for _, index := range []int{0, 2} {
+				id := calls[index].ID
+				if assign && (id == "" || seen[id]) || !assign && id != "" || response.ToolCalls[index].ID != "" {
+					t.Fatalf("assign=%v call %d ID %q, source %q", assign, index, id, response.ToolCalls[index].ID)
+				}
+				seen[id] = true
+			}
+		}
+	}
+}
+
 func TestInvokerDoesNotDropUnsupportedEffortOption(t *testing.T) {
 	transport := &generateOnlyProvider{response: &provider.GenerateResponse{
 		Message: &schema.Message{Role: schema.RoleAssistant, Content: "done"},

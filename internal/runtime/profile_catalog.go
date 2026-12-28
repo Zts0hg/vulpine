@@ -57,6 +57,15 @@ func profiles() map[ProfileName]Profile {
 			MemoryPolicy: "session_automemory_async", Checkpoint: true, CompactionPolicy: "automatic",
 			ExtractionPolicy: "item_owned_drain_close", ObservationPolicy: "typed_core_outcome", MaxDelegationDepth: 1,
 		}, []string{"AskUserQuestion", "ask_user_question", "bash", "delegate_task", "edit_file", "read_file", "read_todo", "skill", "update_todo", "write_file"}, nil),
+		Service: newProfile(ProfileSnapshot{
+			Name: Service, SessionLifecycle: "explicit_multi_run", SessionSource: session.SOURCEService,
+			ExplicitSession: true, ForceNewSession: true,
+			WorkspaceScope: "session_worktree", ModelScope: "configured_per_run", ContextBudgetPolicy: "selected_model",
+			ModelStreaming: true, ModelDeltaObservation: true, TurnLimitMutable: true,
+			Scheduling: "session_serial", PermissionPolicy: "host_approval_once", QuestionPort: "service",
+			MemoryPolicy: "session_only", CompactionPolicy: "automatic", ExtractionPolicy: "none",
+			ObservationPolicy: "ordered_lifecycle_and_deltas", MaxDelegationDepth: 1,
+		}, []string{"ask_user_question", "bash", "delegate_task", "edit_file", "read_file", "read_todo", "skill", "update_todo", "write_file"}, nil),
 		Embedded: newProfile(ProfileSnapshot{
 			Name: Embedded, SessionLifecycle: "explicit_multi_run", SessionSource: session.SOURCEEmbedded,
 			ExplicitSession: true, ForceNewSession: true,

@@ -115,6 +115,26 @@ func (c *Client) Execute(ctx context.Context, execution Execution) (agent.ToolRe
 	if ctx.Err() != nil {
 		err = errors.Join(err, c.cancel("execution.cancel", execution.ExecutionID))
 	}
+	return c.toolResult(f, err)
+}
+
+/*
+ExecuteAndWait gives a cancelled tool up to grace to return its final reply.
+Missing the deadline closes the connection so its owner can reap the worker.
+A nonpositive grace preserves Execute's immediate cancellation behavior.
+*/
+func (c *Client) ExecuteAndWait(ctx context.Context, execution Execution, grace time.Duration) (agent.ToolResult, error) {
+	if grace <= 0 {
+		return c.Execute(ctx, execution)
+	}
+	f, err := c.peer.callWithGrace(ctx, "tool.execute", execution, func(string) error {
+		return c.cancel("execution.cancel", execution.ExecutionID)
+	}, grace)
+	return c.toolResult(f, err)
+}
+
+/* toolResult preserves the partial outcome supplied by a failed tool. */
+func (c *Client) toolResult(f frame, err error) (agent.ToolResult, error) {
 	if err != nil {
 		if f.Error != nil && f.Error.Data.Tool != nil {
 			return *f.Error.Data.Tool, err

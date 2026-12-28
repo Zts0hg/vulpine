@@ -32,11 +32,23 @@ type PromptCollector struct {
 	memoryPath         string
 	memoryRO           bool
 	skillListFn        func() string
+	skipFileSkills     bool
 	interactiveAsk     bool
 	collaborationMode  string
 	autoMemory         AutoMemoryStore
 	autoMemoryGuidance AutoMemoryGuidance
 	toolCapabilities   map[string]struct{}
+}
+
+/*
+WithoutFileSkillDiscovery relies on the admitted skill registry instead of
+
+	loading $mentions directly from the current working directory.
+*/
+func (c *PromptCollector) WithoutFileSkillDiscovery() *PromptCollector {
+	clone := *c
+	clone.skipFileSkills = true
+	return &clone
 }
 
 /* WithSkillList returns a copy that obtains the formatted model-invocable skill list from fn. */
@@ -448,6 +460,9 @@ func (c *PromptCollector) loadAgentsFile() (string, error) {
 var skillRefPattern = regexp.MustCompile(`\$([a-zA-Z0-9][a-zA-Z0-9_-]*)`)
 
 func (c *PromptCollector) loadMentionedSkills(userPrompt string) ([]loadedSkill, error) {
+	if c.skipFileSkills {
+		return nil, nil
+	}
 	names := mentionedSkillNames(userPrompt)
 	if len(names) == 0 {
 		return nil, nil

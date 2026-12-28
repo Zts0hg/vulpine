@@ -7,6 +7,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 )
@@ -107,6 +108,19 @@ func ValidateResources(root *os.Root, manifest Manifest) error {
 	if manifest.Worker != nil && executableResource(manifest.Worker.Command[0]) {
 		if err := inspectResource(root, manifest.Worker.Command[0], false); err != nil {
 			return fmt.Errorf("worker executable: %w", err)
+		}
+	}
+	if manifest.Service != nil {
+		name := path.Clean(manifest.Service.Command[0])
+		if err := inspectResource(root, name, false); err != nil {
+			return fmt.Errorf("service executable: %w", err)
+		}
+		info, err := root.Stat(name)
+		if err != nil {
+			return err
+		}
+		if runtime.GOOS != "windows" && info.Mode().Perm()&0100 == 0 {
+			return fmt.Errorf("service executable %q needs owner execute permission", name)
 		}
 	}
 	return nil

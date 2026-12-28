@@ -1,0 +1,11 @@
+### P-2026-1223-00121v-1: Isolate Git signing settings in test fixtures
+- claim: A temporary repository can still invoke the developer's signing program when a test creates its first commit.
+- type: pitfall
+- scope/when: Go integration tests that initialize repositories and create commits to exercise installation, worktrees or recovery
+- root-cause: Clearing inherited repository variables as in [[P-2026-1129-1628vy-2]] protects the caller's index. Git also reads system and user configuration through HOME and XDG_CONFIG_HOME. Supplying user.name and user.email leaves commit.gpgSign in effect.
+- workaround: For fixture setup only, give each Git subprocess a temporary HOME and XDG_CONFIG_HOME, set GIT_CONFIG_NOSYSTEM=1 and set GIT_CONFIG_GLOBAL to os.DevNull. Clear repository and command configuration variables first. Preserve the production environment policy and any local hooks the test explicitly installs. See packageDeliveryGit in cmd/vulpine/package_delivery_test.go at 3eff0c73.
+- lesson: Test a fixture under both a clean home and a synthetic user configuration that requires an unavailable signer. Confirm that setup succeeds and the caller's index and configuration remain unchanged.
+- evidence.facts: TestRepoIsolatesCallerIndex passed under a clean temporary HOME and reported “gpg failed to sign the data” when the temporary account required signing. Separate cases reproduced the failure with ~/.gitconfig and XDG_CONFIG_HOME/git/config.
+- evidence.state: With child-specific settings, both account controls and TestRepoIsolatesCallerGitConfig passed on macOS arm64 with Go 1.26. The caller snapshot, alternate index and explicit checkout hook tests also passed.
+- provenance: automatic distill after 2026-1223-00121v implementation, 2026-12-24, derivation: inferred, confidence: high
+- status: candidate

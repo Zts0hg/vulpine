@@ -51,6 +51,8 @@ type Binding struct {
 	SessionID string
 	/* WorkDir is the fixed directory for skill shell preparation and hooks. */
 	WorkDir string
+	/* ManagedShell scopes skill preparation and hooks to the host's invocation when supplied. */
+	ManagedShell slash.ManagedShell
 	/* Options supplies host defaults and the current capability/budget ceiling. */
 	Options agent.RunOptions
 	/* ResolveOptions optionally freezes concrete core defaults before effects and worker stage admission. */

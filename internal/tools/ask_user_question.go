@@ -86,7 +86,17 @@ type UserAsker interface {
 // not parallel-safe: its Execute blocks on a single interactive surface, so it
 // intentionally does not implement ParallelSafeTool.
 type AskUserQuestionTool struct {
-	asker UserAsker
+	asker        UserAsker
+	requireReply bool
+}
+
+/*
+NewInteractiveQuestionTool requires a live reply even if a model supplies
+
+	pre-collected answers in the input.
+*/
+func NewInteractiveQuestionTool(asker UserAsker) *AskUserQuestionTool {
+	return &AskUserQuestionTool{asker: asker, requireReply: true}
 }
 
 // NewAskUserQuestionTool creates the tool backed by the given asker. The asker
@@ -157,7 +167,7 @@ func (t *AskUserQuestionTool) Definition() schema.ToolDefinition {
 		"required": []string{"question", "header", "options"},
 	}
 
-	return schema.ToolDefinition{
+	definition := schema.ToolDefinition{
 		Name: t.Name(),
 		Description: "Ask the user one or more multiple-choice questions and wait for their answer. " +
 			"Use this tool whenever you need to: " +
@@ -196,6 +206,12 @@ func (t *AskUserQuestionTool) Definition() schema.ToolDefinition {
 			"required": []string{"questions"},
 		},
 	}
+	if t.requireReply {
+		properties := definition.InputSchema.(map[string]interface{})["properties"].(map[string]interface{})
+		delete(properties, "answers")
+		delete(properties, "annotations")
+	}
+	return definition
 }
 
 // askInput is the decoded wire form of the tool arguments.
@@ -237,7 +253,7 @@ func (t *AskUserQuestionTool) Execute(ctx context.Context, args json.RawMessage)
 		return "", err
 	}
 
-	if len(input.Answers) > 0 {
+	if !t.requireReply && len(input.Answers) > 0 {
 		return formatResult(answersFromInput(questions, input)), nil
 	}
 

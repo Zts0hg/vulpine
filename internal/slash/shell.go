@@ -52,6 +52,10 @@ func EmbeddedShellCommands(content string) []string {
 // command; 0 selects DefaultShellTimeout. workDir, when non-empty,
 // scopes the shell's current working directory.
 func ExecuteEmbeddedShell(parent context.Context, content, workDir string, timeout time.Duration) (string, error) {
+	return executeEmbeddedShell(parent, content, workDir, timeout, nil)
+}
+
+func executeEmbeddedShell(parent context.Context, content, workDir string, timeout time.Duration, managed ManagedShell) (string, error) {
 	if parent == nil {
 		parent = context.Background()
 	}
@@ -66,7 +70,7 @@ func ExecuteEmbeddedShell(parent context.Context, content, workDir string, timeo
 		if len(sub) < 2 {
 			return match
 		}
-		stdout, runErr := runShellOnce(parent, sub[1], workDir, timeout)
+		stdout, runErr := runShellOnce(parent, sub[1], workDir, timeout, managed)
 		if runErr != nil {
 			return formatShellError(sub[1], runErr)
 		}
@@ -75,11 +79,16 @@ func ExecuteEmbeddedShell(parent context.Context, content, workDir string, timeo
 	return out, nil
 }
 
-func runShellOnce(parent context.Context, command, workDir string, timeout time.Duration) (string, error) {
+func runShellOnce(parent context.Context, command, workDir string, timeout time.Duration, managed ManagedShell) (string, error) {
 	ctx, cancel := context.WithTimeout(parent, timeout)
 	defer cancel()
 	output := &boundedShellOutput{}
-	err, cleanupErr := runEmbeddedShell(ctx, command, workDir, output)
+	var err, cleanupErr error
+	if managed != nil {
+		err = managed(ctx, workDir, command, output)
+	} else {
+		err, cleanupErr = runEmbeddedShell(ctx, command, workDir, output)
+	}
 	switch {
 	case errors.Is(parent.Err(), context.Canceled):
 		return "", errors.Join(errors.New("canceled"), cleanupErr)

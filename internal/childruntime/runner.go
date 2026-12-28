@@ -35,9 +35,11 @@ import (
 
 /* Config freezes concrete dependencies and the parent profile for child invocations. */
 type Config struct {
-	Provider          provider.LLMProvider
-	WorkDir           string
-	HomeDir           string
+	Provider provider.LLMProvider
+	WorkDir  string
+	HomeDir  string
+	/* SessionHome overrides persistence without changing the user's private file policy. */
+	SessionHome       string
 	ParentProfile     ParentProfile
 	ProviderProtocol  string
 	Model             string
@@ -172,7 +174,11 @@ func (r *Runner) Run(ctx context.Context, request subagent.Request) (*subagent.R
 	if err != nil {
 		return nil, err
 	}
-	store := session.NewFileStoreWithHome(r.config.WorkDir, r.config.HomeDir)
+	sessionHome := r.config.SessionHome
+	if sessionHome == "" {
+		sessionHome = r.config.HomeDir
+	}
+	store := session.NewFileStoreWithHome(r.config.WorkDir, sessionHome)
 	supervisor := tools.NewBashProcessSupervisor()
 	if r.config.SupervisorFactory != nil {
 		supervisor = r.config.SupervisorFactory()
@@ -206,7 +212,11 @@ func (r *Runner) Run(ctx context.Context, request subagent.Request) (*subagent.R
 					return nil, err
 				}
 			}
-			return journal.WrapModel(modelinvoke.New(r.config.Provider, modelinvoke.Config{ResolveImage: media.NewStore(assembly.Session.RootDir).Resolve, OnSuccess: compactor.ResetCircuitBreaker})), nil
+			return journal.WrapModel(modelinvoke.New(r.config.Provider, modelinvoke.Config{
+				ResolveImage:             media.NewStore(assembly.Session.RootDir).Resolve,
+				OnSuccess:                compactor.ResetCircuitBreaker,
+				AssignMissingToolCallIDs: r.config.ParentProfile == ParentProfile(vulpineruntime.Service),
+			})), nil
 		},
 		NewTools: func(_ context.Context, assembly vulpineruntime.RunAssembly) (engine.ToolExecutor, error) {
 			journal, err := r.journals.get(assembly)
@@ -237,6 +247,9 @@ func (r *Runner) Run(ctx context.Context, request subagent.Request) (*subagent.R
 			collector := vulpineruntime.NewPromptCollector(r.config.WorkDir).
 				WithReadOnlyMemory(workingMemory).
 				WithToolCapabilities(assembly.AllowedTools)
+			if r.config.ParentProfile == ParentProfile(vulpineruntime.Service) {
+				collector = collector.WithoutFileSkillDiscovery()
+			}
 			/* A child may read persistent memory only when its parent supplies it. */
 			switch parentProfile.Snapshot().MemoryPolicy {
 			case "session_automemory_async", "session_automemory_drained":
@@ -327,7 +340,11 @@ func (r *Runner) buildRegistry(store *session.FileStore, assembly vulpineruntime
 	if assembly.Spec.ReadOnly {
 		registry.Register(tools.NewReadOnlyBashTool(r.config.WorkDir))
 	} else {
-		registry.Register(tools.NewSupervisedBashTool(r.config.WorkDir, supervisor))
+		newBash := tools.NewSupervisedBashTool
+		if r.config.ParentProfile == ParentProfile(vulpineruntime.Service) {
+			newBash = tools.NewServiceChildBashTool
+		}
+		registry.Register(newBash(r.config.WorkDir, supervisor))
 		registry.Register(tools.NewWriteFileTool(r.config.WorkDir).WithUserHome(r.config.HomeDir))
 		registry.Register(tools.NewEditFileTool(r.config.WorkDir).WithUserHome(r.config.HomeDir))
 	}

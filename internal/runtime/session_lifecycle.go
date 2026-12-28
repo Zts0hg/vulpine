@@ -1,7 +1,9 @@
 package runtime
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
@@ -272,6 +274,81 @@ func (s *AgentSession) RecoverRunFinish(ctx context.Context) error {
 }
 
 /*
+CheckServiceHandoff retries only pending terminal metadata and checks that
+the next controller can restore the current conversation from authoritative
+records. Observation journals are not part of the recoverable state.
+*/
+func (s *AgentSession) CheckServiceHandoff(ctx context.Context) error {
+	if s.profile.Snapshot().Name != Service {
+		return errors.New("a service session is required")
+	}
+	if err := s.RecoverRunFinish(ctx); err != nil {
+		return err
+	}
+	if err := s.acquire(ctx); err != nil {
+		return err
+	}
+	defer s.release()
+	s.contextMu.Lock()
+	defer s.contextMu.Unlock()
+	loaded := s.contextLoaded
+	if err := s.ensureContextLoadedLocked(); err != nil {
+		return err
+	}
+	history := s.contextRecords
+	if loaded {
+		record := s.record
+		compact, err := s.store.LoadContextCompactState(&record)
+		if err != nil {
+			return err
+		}
+		history, err = s.store.LoadMessageRecords(&record)
+		if err != nil {
+			return err
+		}
+		if len(history) != len(s.contextRecords) || !samePersistedValue(compact, s.contextCompactState) {
+			return ErrSessionRecoveryRequired
+		}
+	}
+	for i, item := range history {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if item.Seq != int64(i) || item.RunID == "" || item.Message.Role == "" || loaded && !samePersistedValue(item, s.contextRecords[i]) {
+			return ErrSessionRecoveryRequired
+		}
+	}
+	return ctx.Err()
+}
+
+/*
+samePersistedValue compares a reloaded record with the JSON-visible fields
+of the live record, excluding process-local details such as monotonic time.
+*/
+func samePersistedValue[T any](saved, live T) bool {
+	a, err := json.Marshal(saved)
+	if err != nil {
+		return false
+	}
+	b, err := json.Marshal(live)
+	if err != nil {
+		return false
+	}
+	if bytes.Equal(a, b) {
+		return true
+	}
+	/* A byte-limited preview may split a UTF-8 character. JSON escapes each
+	invalid byte but writes the decoded replacement rune literally. Use the
+	record's own type on this path to preserve integer and raw JSON fields. */
+	var restored T
+	if !bytes.Contains(b, []byte(`\ufffd`)) || json.Unmarshal(b, &restored) != nil {
+		return false
+	}
+	b, err = json.Marshal(restored)
+	return err == nil && bytes.Equal(a, b)
+}
+
+/*
 	Close releases external services after admitted work ends, even while durable
 
 finish needs recovery. Persistence recovery retains its lease until retried.
@@ -318,10 +395,11 @@ func (h *RuntimeHarness) newAgentSession(profile Profile, stored *session.Stored
 		return nil, errors.New("runtime session store returned empty session ID")
 	}
 	profileSnapshot := profile.Snapshot()
-	/* Only the child profile needs the source fence: it must never run a
-	 * parent-sourced session. The user-facing profiles resume whatever
-	 * session was explicitly selected, the way the baseline's -session
-	 * opened any stored session. */
+	/* An ordinary resume must never acquire a service writer. Preserve
+	   explicit cross-source selection for all previously supported records. */
+	if (profileSnapshot.Name == Service) != (stored.Source == session.SOURCEService) {
+		return nil, errors.New("service sessions require their owning host")
+	}
 	if profileSnapshot.Name == ChildRun && stored.Source != profileSnapshot.SessionSource {
 		return nil, fmt.Errorf("stored session source %q does not match profile %s source %q", stored.Source, profileSnapshot.Name, profileSnapshot.SessionSource)
 	}

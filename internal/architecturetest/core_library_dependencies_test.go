@@ -16,6 +16,7 @@ func TestCoreLibraryDependencyRules(t *testing.T) {
 		"extension":               {"agent"},
 		"vulpine":                 {"agent", "internal/agenthost"},
 		"internal/packageconfig":  {"agent"},
+		"internal/service":        {"internal/processtree"},
 		"internal/packageinstall": {"agent", "internal/packageconfig", "internal/processtree"},
 		"internal/extensionproc":  {"agent", "extension", "internal/processtree"},
 		"internal/packageloader":  {"agent", "extension", "internal/packageconfig", "internal/extensionproc", "internal/slash", "internal/runtime", "internal/tools", "internal/toolprotocol", "internal/toolpolicy", "internal/schema"},

@@ -38,7 +38,8 @@ type BashTool struct {
 	workDir        string
 	readOnly       bool
 	readOnlyRunner readOnlyBashRunner
-	supervised     bool
+	child          bool
+	managed        bool
 	commandRunner  BashCommandRunner
 }
 
@@ -60,7 +61,26 @@ func NewBashTool(workDir string) *BashTool {
 // NewSupervisedBashTool creates a synchronous Bash tool backed by a run-owned
 // process supervisor.
 func NewSupervisedBashTool(workDir string, runner BashCommandRunner) *BashTool {
-	return &BashTool{workDir: workDir, supervised: true, commandRunner: runner}
+	return &BashTool{workDir: workDir, child: true, commandRunner: runner}
+}
+
+/* NewServiceChildBashTool applies the parent service's shell policy in addition to the child restrictions. */
+func NewServiceChildBashTool(workDir string, runner BashCommandRunner) *BashTool {
+	tool := NewSupervisedBashTool(workDir, runner)
+	tool.managed = true
+	return tool
+}
+
+/*
+NewManagedBashTool keeps service commands inside a run's process group
+without inheriting the child profile's narrower command restrictions.
+*/
+func NewManagedBashTool(workDir string, supervisor *BashProcessSupervisor) *BashTool {
+	return &BashTool{workDir: workDir, managed: true, commandRunner: supervisor}
+}
+
+func (t *BashTool) restricted() bool {
+	return t.readOnly || t.child || t.managed
 }
 
 // Name returns the tool identifier "bash".
@@ -74,8 +94,10 @@ func (t *BashTool) Definition() schema.ToolDefinition {
 	description := "Execute arbitrary bash commands in the current working directory. Supports chained commands (e.g., &&). Returns both stdout and stderr."
 	if t.readOnly {
 		description = "Execute conservatively validated read-only bash commands inside the current workspace. Mutation, background execution, dynamic shell forms, and network access are unavailable."
-	} else if t.supervised {
+	} else if t.child {
 		description = "Execute synchronous bash commands in the current working directory. Background, detached, and nested shell execution are unavailable. Returns both stdout and stderr."
+	} else if t.managed {
+		description = "Execute foreground bash commands in the current working directory. Background and detached processes are unavailable."
 	}
 	return schema.ToolDefinition{
 		Name:        t.Name(),
@@ -99,6 +121,30 @@ type bashArgs struct {
 	Command string `json:"command"`
 }
 
+/* commandRejection applies the execution ceiling before review and again before starting a process. */
+func (t *BashTool) commandRejection(command string) string {
+	if t.readOnly {
+		readOnly, _, parsed := toolpolicy.AssessShell(command, t.workDir, t.workDir)
+		if !parsed || !readOnly {
+			return "Read-only Bash rejected a command that could not be proven non-mutating."
+		}
+	}
+	if t.managed && !toolpolicy.ManagedShellAllowed(command) {
+		return "Service Bash rejected background, detached, or unclassified shell execution."
+	}
+	if t.child {
+		assess := toolpolicy.AssessSynchronousShell
+		if t.managed {
+			assess = toolpolicy.AssessServiceChildShell
+		}
+		synchronous, parsed := assess(command)
+		if !parsed || !synchronous {
+			return "Supervised Bash rejected background, detached, or unclassified shell execution."
+		}
+	}
+	return ""
+}
+
 // ExecuteResult runs a bash command and marks non-zero exits or timeouts as
 // tool-level failures while preserving useful stdout/stderr for the model.
 func (t *BashTool) ExecuteResult(ctx context.Context, args json.RawMessage) (ExecutionResult, error) {
@@ -106,20 +152,8 @@ func (t *BashTool) ExecuteResult(ctx context.Context, args json.RawMessage) (Exe
 	if err := json.Unmarshal(args, &input); err != nil {
 		return ExecutionResult{}, fmt.Errorf("参数解析失败: %w", err)
 	}
-	if t.readOnly {
-		readOnly, _, parsed := toolpolicy.AssessShell(input.Command, t.workDir, t.workDir)
-		if !parsed || !readOnly {
-			return ExecutionResult{
-				Output: "Read-only Bash rejected a command that could not be proven non-mutating.",
-				Failed: true,
-			}, nil
-		}
-	}
-	if t.supervised {
-		synchronous, parsed := toolpolicy.AssessSynchronousShell(input.Command)
-		if !parsed || !synchronous {
-			return ExecutionResult{Output: "Supervised Bash rejected background, detached, or unclassified shell execution.", Failed: true}, nil
-		}
+	if reason := t.commandRejection(input.Command); reason != "" {
+		return ExecutionResult{Output: reason, Failed: true}, nil
 	}
 
 	var result BashCommandResult
@@ -146,7 +180,7 @@ func (t *BashTool) ExecuteResult(ctx context.Context, args json.RawMessage) (Exe
 
 	if result.TimedOut {
 		warning := "\n[警告: 命令执行超时(30s)，已被系统强制终止。] "
-		if !t.readOnly && !t.supervised {
+		if !t.restricted() {
 			warning = "\n[警告: 命令执行超时(30s)，已被系统强制终止。如果是常驻服务，请尝试将其转入后台。] "
 		}
 		return ExecutionResult{

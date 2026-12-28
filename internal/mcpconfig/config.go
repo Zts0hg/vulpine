@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 )
@@ -137,21 +138,43 @@ func redactURL(value string) string {
 
 /* Load reads both scopes, replaces same-name definitions, and resolves secret references. */
 func Load(home, work string, lookup func(string) string) Snapshot {
+	return load(home, work, lookup, nil)
+}
+
+/*
+LoadService reads only explicitly granted user definitions alongside the project.
+An alias of the personal configuration always retains user scope.
+*/
+func LoadService(home, project string, userNames []string) Snapshot {
+	return load(home, project, nil, &userNames)
+}
+
+func load(home, work string, lookup func(string) string, userNames *[]string) Snapshot {
 	if lookup == nil {
 		lookup = os.Getenv
 	}
 	snap := Snapshot{Servers: make(map[string]Server)}
 	for _, scope := range []Scope{UserScope, ProjectScope} {
+		if scope == UserScope && userNames != nil && len(*userNames) == 0 {
+			continue
+		}
 		dir := home
+		var exclude string
 		if scope == ProjectScope {
 			dir = work
+			if userNames != nil {
+				exclude = filepath.Join(home, ".vulpine", "mcp.json")
+			}
 		}
-		document, err := readDocument(filepath.Join(dir, ".vulpine", "mcp.json"))
+		document, err := readDocument(filepath.Join(dir, ".vulpine", "mcp.json"), exclude)
 		if err != nil {
 			snap.Errors = append(snap.Errors, fmt.Sprintf("%s MCP configuration: %s", scope, err))
 			continue
 		}
 		for name, raw := range document.servers {
+			if scope == UserScope && userNames != nil && !slices.Contains(*userNames, name) {
+				continue
+			}
 			server := Server{Name: name, Scope: scope, ScopeDir: dir}
 			if err := json.Unmarshal(raw, &server.Definition); err != nil {
 				server.Error = "invalid server definition"

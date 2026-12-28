@@ -26,6 +26,10 @@ type Config struct {
 	ReservedTools []string
 	/* Callbacks routes bound workflow stages to the originating session. */
 	Callbacks extension.HostCallbacks
+	/* AllowUserPackage, when supplied, filters user selections before any of their resources load. */
+	AllowUserPackage func(string) bool
+	/* WaitForCancelledTools keeps service sessions busy through local worker cleanup. */
+	WaitForCancelledTools bool
 }
 
 /* Entry retains immutable startup resources for the shared execution adapter. */
@@ -76,7 +80,20 @@ func Load(ctx context.Context, stores *packageconfig.Stores, config Config) (*Ow
 	if err != nil {
 		return nil, err
 	}
-	packages, failures := prepareSelections(ctx, snapshot.Selections, config)
+	selections := snapshot.Selections
+	if config.AllowUserPackage != nil {
+		selections = make([]packageconfig.Selection, 0, len(snapshot.Selections))
+		for _, selected := range snapshot.Selections {
+			if selected.Scope == agent.ScopeUser && !config.AllowUserPackage(selected.Record.Name) {
+				if err := snapshot.Release(selected.Record.Name); err != nil {
+					return nil, errors.Join(err, snapshot.Close())
+				}
+				continue
+			}
+			selections = append(selections, selected)
+		}
+	}
+	packages, failures := prepareSelections(ctx, selections, config)
 	owner := &Owner{snapshot: snapshot, packages: packages}
 	for index, item := range packages {
 		if err := failures[index]; err != nil {
@@ -87,8 +104,11 @@ func Load(ctx context.Context, stores *packageconfig.Stores, config Config) (*Ow
 		if item.info.Status != agent.PackageEnabled || item.manifest.Worker == nil {
 			continue
 		}
-		workerConfig, err := workerConfig(snapshot.Selections[index].Root, item.manifest, item.info.Generation, config, false)
+		workerConfig, err := workerConfig(selections[index].Root, item.manifest, item.info.Generation, config, false)
 		if err == nil {
+			if config.WaitForCancelledTools {
+				workerConfig.ToolCancelWait = extensionproc.CleanupTimeout
+			}
 			item.worker, err = extensionproc.Start(ctx, workerConfig, config.Callbacks)
 		}
 		if err != nil {
@@ -298,6 +318,18 @@ func (o *Owner) Entry(id string) (Entry, bool) {
 		}
 	}
 	return Entry{}, false
+}
+
+/* WorkerCleanupError reports unresolved process ownership independently of tool failures. */
+func (o *Owner) WorkerCleanupError() error {
+	var failure error
+	for _, item := range o.packages {
+		var incomplete *extensionproc.CleanupError
+		if item.worker != nil && errors.As(item.worker.Err(), &incomplete) {
+			failure = errors.Join(failure, fmt.Errorf("package %q: %w", item.info.Name, incomplete))
+		}
+	}
+	return failure
 }
 
 /* Close stops workers before releasing their selected generation leases. */

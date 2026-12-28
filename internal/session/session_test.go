@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -70,6 +71,208 @@ func TestFileStoreCreateLeavesWorkingMemoryToRuntimeInitializer(t *testing.T) {
 	memoryPath := filepath.Join(storedSession.RootDir, "working_memory.md")
 	if _, err := os.Stat(memoryPath); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("Stat(working_memory.md) error = %v, want os.ErrNotExist", err)
+	}
+}
+
+/* TestServiceHistoryLargeRecords checks restart, sequence recovery and local history display. */
+func TestServiceHistoryLargeRecords(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		char string
+		size int
+	}{
+		{"plain", "x", 11 << 20},
+		{"JSON escaping", "&", 2 << 20},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			workDir, storage := t.TempDir(), t.TempDir()
+			store := NewServiceStore(workDir, storage)
+			s, err := store.Create(CreateOptions{Source: SOURCEService})
+			if err != nil {
+				t.Fatal(err)
+			}
+			msg := schema.Message{Role: schema.RoleUser, Content: strings.Repeat(tc.char, tc.size)}
+			if _, err := store.AppendMessage(s, "remote", msg, "original prompt"); err != nil {
+				t.Fatal(err)
+			}
+			ordinary := NewMessageLog(&StoredSession{RootDir: s.RootDir, Source: SOURCECLI})
+			if _, err := ordinary.LoadRecords(); err == nil {
+				t.Fatal("ordinary sessions no longer enforce the 10 MiB record limit")
+			}
+
+			store = NewServiceStore(workDir, storage)
+			id, err := store.ServiceID()
+			if err != nil || id != s.ID {
+				t.Fatalf("ServiceID() = %q, %v, want %q", id, err, s.ID)
+			}
+			reopened, err := store.Open(id)
+			if err != nil {
+				t.Fatal(err)
+			}
+			next, err := store.AppendMessage(reopened, "local", schema.Message{Role: schema.RoleAssistant, Content: "reply"}, "")
+			if err != nil || next.Seq != 1 {
+				t.Fatalf("append after restart seq = %d, err = %v", next.Seq, err)
+			}
+			history, err := store.LoadMessageRecords(reopened)
+			if err != nil || len(history) != 2 {
+				t.Fatalf("reopening history returned %d records, err = %v", len(history), err)
+			}
+			if history[0].Message.Content != msg.Content || history[0].HumanContent() != "original prompt" || history[1].Message.Content != "reply" {
+				t.Fatal("history did not preserve model and display content in order")
+			}
+		})
+	}
+}
+
+/* TestServiceHistoryCheckpoint checks recovery before and after the first committed record. */
+func TestServiceHistoryCheckpoint(t *testing.T) {
+	work, storage := t.TempDir(), t.TempDir()
+	store := NewServiceStore(work, storage)
+	s, err := store.Create(CreateOptions{Source: SOURCEService})
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertRestart := func(ok bool) {
+		t.Helper()
+		id, err := NewServiceStore(work, storage).ServiceID()
+		if (err == nil) != ok || ok && id != s.ID {
+			t.Fatalf("restart expected valid=%v, got %q, %v", ok, id, err)
+		}
+	}
+	assertRestart(true)
+	msg := schema.Message{Role: schema.RoleUser, Content: "first"}
+	if _, err := store.AppendMessage(s, "r", msg, ""); err != nil {
+		t.Fatal(err)
+	}
+	marker := filepath.Join(s.RootDir, "history.json")
+	saved, err := os.ReadFile(marker)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(marker); err != nil {
+		t.Fatal(err)
+	}
+	assertRestart(false)
+	if _, err := store.AppendMessage(s, "r", msg, ""); err == nil {
+		t.Fatal("append replaced missing checkpoint")
+	}
+	if err := os.WriteFile(marker, []byte("{}"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	assertRestart(false)
+	if err := os.WriteFile(marker, saved, 0600); err != nil {
+		t.Fatal(err)
+	}
+	assertRestart(true)
+	// A crash can leave the final complete record on disk before the checkpoint advances.
+	if _, err := store.AppendMessage(s, "r", schema.Message{Role: schema.RoleAssistant, Content: "reply"}, ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(marker, saved, 0600); err != nil {
+		t.Fatal(err)
+	}
+	assertRestart(true)
+	if next, err := store.AppendMessage(s, "r2", msg, ""); err != nil || next.Seq != 2 {
+		t.Fatal("failed to preserve the complete tail", next.Seq, err)
+	}
+	if err := store.TruncateMessagesBefore(s, 1); err != nil {
+		t.Fatal(err)
+	}
+	assertRestart(true)
+	if err := os.Truncate(s.MessagesPath(), 0); err != nil {
+		t.Fatal(err)
+	}
+	assertRestart(false)
+}
+
+/* TestServiceHistoryLineEndings verifies that every accepted log can take another record. */
+func TestServiceHistoryLineEndings(t *testing.T) {
+	const first = `{"seq":0,"run_id":"remote","message":{"role":"user","content":"first"}}`
+	reply := schema.Message{Role: schema.RoleAssistant, Content: "second"}
+	for _, tc := range []struct {
+		name, data string
+		count      int
+	}{
+		{"empty", "", 0},
+		{"LF", first + "\n", 1},
+		{"CRLF", first + "\r\n", 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := &StoredSession{RootDir: t.TempDir(), Source: SOURCEService}
+			if err := os.WriteFile(s.MessagesPath(), []byte(tc.data), 0600); err != nil {
+				t.Fatal(err)
+			}
+			log := NewMessageLog(s)
+			if seq, err := log.Append("local", reply); err != nil || seq != int64(tc.count) {
+				t.Fatalf("append seq=%d, err=%v", seq, err)
+			}
+			if records, err := log.LoadRecords(); err != nil || len(records) != tc.count+1 || records[tc.count].Message.Content != reply.Content {
+				t.Fatalf("history=%+v, err=%v", records, err)
+			}
+		})
+	}
+	for _, cached := range []bool{false, true} {
+		name := "reopened"
+		if cached {
+			name = "cached sequence"
+		}
+		t.Run(name, func(t *testing.T) {
+			s := &StoredSession{RootDir: t.TempDir(), Source: SOURCEService}
+			write := func(content string) {
+				t.Helper()
+				if err := os.WriteFile(s.MessagesPath(), []byte(content), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			log := NewMessageLog(s)
+			if cached {
+				write(first + "\n")
+				if seq, err := log.NextSeq(); err != nil || seq != 1 {
+					t.Fatalf("initial sequence=%d, err=%v", seq, err)
+				}
+			}
+			write(first)
+			cli := NewMessageLog(&StoredSession{RootDir: s.RootDir, Source: SOURCECLI})
+			if records, err := cli.LoadRecords(); err != nil || len(records) != 1 || records[0].Message.Content != "first" {
+				t.Fatalf("ordinary history=%+v, err=%v", records, err)
+			}
+			if records, err := log.LoadRecords(); err == nil || records != nil {
+				t.Error("service accepted an unterminated final record")
+			}
+			if _, err := log.NextSeq(); err == nil {
+				t.Error("assigned a sequence without a final newline")
+			}
+			if _, err := log.Append("local", reply); err == nil {
+				t.Error("appended to an unterminated record")
+			}
+			if data, err := os.ReadFile(s.MessagesPath()); err != nil || string(data) != first {
+				t.Fatalf("history after rejected append=%q, err=%v", data, err)
+			}
+			write(first + "\n")
+			if seq, err := log.Append("local", reply); err != nil || seq != 1 {
+				t.Fatalf("append after restore seq=%d, err=%v", seq, err)
+			}
+			if records, err := log.LoadRecords(); err != nil || len(records) != 2 || records[0].Message.Content != "first" || records[1].Message.Content != reply.Content {
+				t.Fatalf("restored history=%+v, err=%v", records, err)
+			}
+		})
+	}
+}
+
+/* TestMessageLogRejectsMalformedLines keeps the one-record-per-line contract on reload. */
+func TestMessageLogRejectsMalformedLines(t *testing.T) {
+	s := &StoredSession{RootDir: t.TempDir(), Source: SOURCEService}
+	for _, line := range []string{"{", "{}{}\n", "{\n}\n"} {
+		if err := os.WriteFile(s.MessagesPath(), []byte("{}\n"+line), 0600); err != nil {
+			t.Fatal(err)
+		}
+		log := NewMessageLog(s)
+		if records, err := log.LoadRecords(); err == nil || records != nil {
+			t.Errorf("accepted history containing %q", line)
+		}
+		if _, err := log.NextSeq(); err == nil {
+			t.Errorf("assigned a sequence after malformed record %q", line)
+		}
 	}
 }
 

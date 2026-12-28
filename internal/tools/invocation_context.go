@@ -2,6 +2,7 @@ package tools
 
 import (
 	"context"
+	"slices"
 
 	"github.com/Zts0hg/vulpine/internal/schema"
 	"github.com/Zts0hg/vulpine/internal/toolprotocol"
@@ -38,6 +39,18 @@ func withDefaultToolCapabilities(ctx context.Context, definitions []schema.ToolD
 		return ctx
 	}
 	return withToolCapabilities(ctx, definitions)
+}
+
+/*
+CallerToolCheck captures only the effective tool names for an invocation.
+An absent snapshot imposes no additional limit. An explicit empty snapshot denies all tools.
+*/
+func CallerToolCheck(ctx context.Context) func(string) bool {
+	restricted := toolprotocol.HasCapabilities(ctx)
+	allowed := toolprotocol.CapabilitiesFromContext(ctx)
+	return func(name string) bool {
+		return !restricted || slices.Contains(allowed, name)
+	}
 }
 
 // InvocationContextFrom returns tool invocation lineage carried by ctx.

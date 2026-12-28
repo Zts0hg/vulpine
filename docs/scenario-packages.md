@@ -4,6 +4,8 @@ A scenario package is an independently maintained distribution unit loaded by Vu
 
 The implementation adds package management to `vulpine package ...`, interactive invocation to the Vulpine TUI, and programmatic invocation to the public Go host. It does not add a scheduler, daemon or network server. Autodev and benchmarks retain their existing contracts.
 
+Use the [service package guide](services.md) for long-running channel integrations and the foreground `service` command. A service declaration is independent of scenario invocations.
+
 ## Skills-only package
 
 ```text

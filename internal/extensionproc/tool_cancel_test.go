@@ -96,6 +96,78 @@ func TestOrdinaryAndChildToolCancellation(t *testing.T) {
 	}
 }
 
+/* TestServiceToolCancellation waits for the handler response or for the owned process to be reaped. */
+func TestServiceToolCancellation(t *testing.T) {
+	for _, mode := range []string{"cooperative", "stuck", "ordinary"} {
+		t.Run(mode, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
+			defer cancel()
+			config := workerConfig(t, "serve")
+			switch mode {
+			case "cooperative":
+				config.ToolCancelWait = CleanupTimeout
+			case "stuck":
+				config.ToolCancelWait = 150 * time.Millisecond
+			}
+			w, err := Start(ctx, config, extension.HostCallbacks{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer w.Close()
+			marker := filepath.Join(t.TempDir(), "tool")
+			args, _ := json.Marshal(map[string]string{"marker": marker})
+			request := extension.Execution{ExecutionID: "exec", Tool: "echo", Call: agent.ToolCall{SessionID: "s", RunID: "r", CallID: "cleanup", Arguments: args}}
+			operation, stop := context.WithCancel(ctx)
+			defer stop()
+			done := make(chan struct{})
+			var result agent.ToolResult
+			go func() {
+				result, err = w.Execute(operation, request)
+				close(done)
+			}()
+			waitForToolMarker(t, ctx, marker)
+			stop()
+			waitForToolMarker(t, ctx, marker+".cancelled")
+			if mode == "cooperative" {
+				select {
+				case <-done:
+					t.Fatal("service returned while the cancelled handler was still cleaning up")
+				default:
+				}
+				if err := os.WriteFile(marker+".release", nil, 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			select {
+			case <-done:
+			case <-ctx.Done():
+				t.Fatal("cancellation did not finish")
+			}
+			if !errors.Is(err, context.Canceled) {
+				t.Fatalf("lost cancellation: %v", err)
+			}
+			if mode == "stuck" {
+				select {
+				case <-w.Done():
+				default:
+					t.Fatal("service returned before reaping the blocked worker")
+				}
+				if w.Err() == nil || w.cmd.ProcessState == nil {
+					t.Fatalf("missing failure or reap evidence: %v", w.Err())
+				}
+				return
+			}
+			if mode == "cooperative" && result.Text != "cleanup" {
+				t.Fatalf("lost partial result: %+v", result)
+			}
+			request.ExecutionID, request.Call.CallID = "next", "next"
+			if got, err := w.Execute(ctx, request); err != nil || got.Text != "next" {
+				t.Fatalf("worker no longer available: %+v, %v", got, err)
+			}
+		})
+	}
+}
+
 /* TestScenarioCancellationCancelsNestedTool covers the complete same-worker cancellation chain. */
 func TestScenarioCancellationCancelsNestedTool(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)

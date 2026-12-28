@@ -67,6 +67,12 @@ const (
 
 func main() {
 	args := os.Args[1:]
+	if len(args) > 0 && args[0] == "service" {
+		if err := dispatchService(args[1:]); err != nil {
+			exitWithError(err)
+		}
+		return
+	}
 	if len(args) > 0 && args[0] == "package" {
 		if err := dispatchPackage(args[1:]); err != nil {
 			exitWithError(err)

@@ -16,7 +16,8 @@ type document struct {
 	servers map[string]json.RawMessage
 }
 
-func readDocument(file string) (document, error) {
+/* readDocument skips an excluded configuration by file identity before parsing or resolving any secrets. */
+func readDocument(file, exclude string) (document, error) {
 	doc := document{fields: make(map[string]json.RawMessage), servers: make(map[string]json.RawMessage)}
 	info, err := os.Stat(file)
 	if errors.Is(err, os.ErrNotExist) {
@@ -28,14 +29,26 @@ func readDocument(file string) (document, error) {
 	if !info.Mode().IsRegular() {
 		return doc, fmt.Errorf("configuration is not a regular file")
 	}
+	if exclude != "" {
+		personal, err := os.Stat(exclude)
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			return doc, fmt.Errorf("cannot verify configuration scope")
+		}
+		if err == nil && os.SameFile(info, personal) {
+			return doc, nil
+		}
+	}
 	f, err := os.OpenFile(file, configurationReadFlags, 0)
 	if err != nil {
 		return doc, fmt.Errorf("cannot read configuration")
 	}
 	defer f.Close()
-	info, err = f.Stat()
-	if err != nil || !info.Mode().IsRegular() {
+	opened, err := f.Stat()
+	if err != nil || !opened.Mode().IsRegular() {
 		return doc, fmt.Errorf("configuration is not a regular file")
+	}
+	if exclude != "" && !os.SameFile(info, opened) {
+		return doc, fmt.Errorf("configuration changed while opening")
 	}
 	data, err := io.ReadAll(io.LimitReader(f, 4*1024*1024+1))
 	if err != nil || len(data) > 4*1024*1024 {
@@ -142,7 +155,7 @@ func mutate(home, work string, scope Scope, change func(*document) error) error 
 	if info, err := root.Lstat("mcp.json"); err == nil && !info.Mode().IsRegular() {
 		return fmt.Errorf("configuration is not a regular file")
 	}
-	doc, err := readDocument(filepath.Join(dir, "mcp.json"))
+	doc, err := readDocument(filepath.Join(dir, "mcp.json"), "")
 	if err != nil {
 		return err
 	}
